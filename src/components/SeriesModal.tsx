@@ -33,6 +33,7 @@ export function SeriesModal({
   const [nextEpisodeUrl, setNextEpisodeUrl] = useState('');
   const [tvmazeUrl, setTvmazeUrl] = useState('');
   const [subsUrl, setSubsUrl] = useState('');
+  const [extUrl, setExtUrl] = useState('');
   const [showStatus, setShowStatus] = useState('');
   const [lastAiredDate, setLastAiredDate] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export function SeriesModal({
       setNextEpisodeUrl(editing.nextEpisodeUrl || '');
       setTvmazeUrl(editing.tvmazeUrl || '');
       setSubsUrl(editing.subsUrl || '');
+      setExtUrl(editing.extUrl || '');
       setShowStatus(editing.showStatus || '');
       setLastAiredDate(editing.lastAiredDate || '');
     } else {
@@ -64,6 +66,7 @@ export function SeriesModal({
       setNextEpisodeUrl('');
       setTvmazeUrl('');
       setSubsUrl('');
+      setExtUrl('');
       setShowStatus('');
       setLastAiredDate('');
     }
@@ -117,6 +120,7 @@ export function SeriesModal({
         nextEpisodeUrl: cleanUrl ? cleanUrl.slice(0, 300) : buildNextEpisodeUrl(cleanTitle),
         tvmazeUrl: tvmazeUrl.trim().slice(0, 300),
         subsUrl: cleanSubsUrl ? cleanSubsUrl.slice(0, 300) : buildSubs4SeriesSearchUrl(cleanTitle),
+        extUrl: extUrl.trim().slice(0, 300),
         lastCheckNote: editing?.lastCheckNote || '',
         lastCheckedAt: editing?.lastCheckedAt || '',
         showStatus: showStatus.trim().slice(0, 40),
@@ -372,6 +376,21 @@ export function SeriesModal({
                 value={subsUrl}
                 onChange={(e) => setSubsUrl(e.target.value)}
                 placeholder="https://www.subs4series.com/tv-series/..."
+                maxLength={300}
+                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="series-ext-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+                ext.to URL (optional — custom series or search page)
+              </label>
+              <input
+                id="series-ext-url"
+                type="url"
+                value={extUrl}
+                onChange={(e) => setExtUrl(e.target.value)}
+                placeholder="https://ext.to/search/?q=..."
                 maxLength={300}
                 className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
               />

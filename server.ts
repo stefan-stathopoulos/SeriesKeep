@@ -310,8 +310,14 @@ async function lookupTvmaze(
 
     const airedEpisodes = episodes
       .filter((ep) => ep.airdate && /^\d{4}-\d{2}-\d{2}$/.test(ep.airdate) && ep.airdate <= todayIso)
-      .sort((a, b) => (b.airdate || '').localeCompare(a.airdate || ''));
-    const lastAiredDate = airedEpisodes[0]?.airdate || undefined;
+      .sort((a, b) => {
+        const dateCmp = (b.airdate || '').localeCompare(a.airdate || '');
+        if (dateCmp !== 0) return dateCmp;
+        if (b.season !== a.season) return b.season - a.season;
+        return (b.number || 0) - (a.number || 0);
+      });
+    const lastAiredEp = airedEpisodes[0];
+    const lastAiredDate = lastAiredEp?.airdate || undefined;
 
     // If user is tracking a specific season/episode, check if it or the next upcoming matches
     const upcomingOnDate = (targetDate: string) =>
@@ -365,8 +371,19 @@ async function lookupTvmaze(
     }
 
     // No upcoming air date scheduled -> return tbd so UI clears date to --/--
-    const trackedSeason = currentSeason ?? (episodes.length > 0 ? episodes[episodes.length - 1].season : undefined);
-    const trackedExpr = currentEpisodeExpr ?? undefined;
+    const normalizedStatus = (showData.status || '').trim().toLowerCase();
+    const isEndedOrCanceled =
+      normalizedStatus === 'ended' ||
+      normalizedStatus === 'canceled' ||
+      normalizedStatus === 'cancelled';
+    const trackedSeason =
+      isEndedOrCanceled && lastAiredEp
+        ? lastAiredEp.season
+        : currentSeason ?? (episodes.length > 0 ? episodes[episodes.length - 1].season : undefined);
+    const trackedExpr =
+      isEndedOrCanceled && lastAiredEp && typeof lastAiredEp.number === 'number'
+        ? String(lastAiredEp.number)
+        : currentEpisodeExpr ?? undefined;
     return {
       status: 'tbd',
       airDate: '',
@@ -623,68 +640,306 @@ async function startServer() {
     }
   });
 
+  type SuggestSite = 'next_episode' | 'tvmaze' | 'subs4series' | 'ext';
+
+  interface SiteSuggestion {
+    id: string;
+    url: string;
+    showName: string;
+    premieredYear: string;
+    status: string;
+    meta?: string;
+  }
+
+  const ALLOWED_SUGGEST_SITES = new Set<SuggestSite>([
+    'next_episode',
+    'tvmaze',
+    'subs4series',
+    'ext',
+  ]);
+
+  const sanitizeSuggestItems = (raw: unknown): Array<{ id: string; title: string }> => {
+    const rawItems = Array.isArray(raw) ? raw : [];
+    return rawItems
+      .slice(0, 50)
+      .map((entry: unknown) => {
+        const obj = entry as { id?: unknown; title?: unknown };
+        return {
+          id: typeof obj?.id === 'string' ? obj.id.trim().slice(0, 120) : '',
+          title: typeof obj?.title === 'string' ? obj.title.trim().slice(0, 120) : '',
+        };
+      })
+      .filter((entry: { id: string; title: string }) => Boolean(entry.id && entry.title));
+  };
+
+  const isAllowedHost = (rawUrl: string, hosts: string[]): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+      return hosts.includes(host);
+    } catch {
+      return false;
+    }
+  };
+
+  const fetchTvmazeSuggestion = async (item: { id: string; title: string }): Promise<SiteSuggestion> => {
+    const cleanTitle = sanitizeTvmazeSearchTitle(item.title);
+    try {
+      const searchRes = await fetchWithTimeout(
+        `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(cleanTitle)}`,
+        5000
+      );
+      if (!searchRes.ok) {
+        return { id: item.id, url: '', showName: '', premieredYear: '', status: '' };
+      }
+      const results = (await searchRes.json()) as Array<{
+        show?: { name?: string; premiered?: string; status?: string; url?: string };
+      }>;
+      const first = Array.isArray(results) ? results[0]?.show : undefined;
+      const rawUrl = typeof first?.url === 'string' ? first.url.trim() : '';
+      const validUrl = extractTvmazeShowId(rawUrl) ? rawUrl.slice(0, 300) : '';
+      return {
+        id: item.id,
+        url: validUrl,
+        showName: typeof first?.name === 'string' ? first.name.slice(0, 120) : '',
+        premieredYear:
+          typeof first?.premiered === 'string' && /^\d{4}/.test(first.premiered)
+            ? first.premiered.slice(0, 4)
+            : '',
+        status: typeof first?.status === 'string' ? first.status.slice(0, 40) : '',
+      };
+    } catch {
+      return { id: item.id, url: '', showName: '', premieredYear: '', status: '' };
+    }
+  };
+
+  const fetchNextEpisodeSuggestion = async (item: { id: string; title: string }): Promise<SiteSuggestion> => {
+    const cleanTitle = sanitizeTvmazeSearchTitle(item.title);
+    const slug = slugifyTitle(cleanTitle);
+    const fallbackUrl = slug ? `https://next-episode.net/${slug}`.slice(0, 300) : '';
+    if (!fallbackUrl) {
+      return {
+        id: item.id,
+        url: '',
+        showName: '',
+        premieredYear: '',
+        status: '',
+        meta: 'Could not build URL slug',
+      };
+    }
+    try {
+      const resp = await fetchWithTimeout(fallbackUrl, 3500);
+      if (resp.ok) {
+        const html = await resp.text();
+        if (
+          html &&
+          !html.includes('Just a moment...') &&
+          !html.includes('cf-browser-verification')
+        ) {
+          const $ = cheerio.load(html);
+          if ($('#next_episode').length > 0 || $('#previous_episode').length > 0) {
+            const verifiedUrl = (sanitizeNextEpisodeUrl(resp.url) || fallbackUrl).slice(0, 300);
+            const heading = $('h1').first().text().replace(/\s+/g, ' ').trim().slice(0, 120);
+            return {
+              id: item.id,
+              url: verifiedUrl,
+              showName: heading,
+              premieredYear: '',
+              status: '',
+              meta: 'Verified on next-episode.net',
+            };
+          }
+        }
+      }
+    } catch {
+      // Blocked or timed out — fall through to slug guess
+    }
+    return {
+      id: item.id,
+      url: fallbackUrl,
+      showName: '',
+      premieredYear: '',
+      status: '',
+      meta: 'Slug guess — verify in browser',
+    };
+  };
+
+  const fetchSubs4SeriesSuggestion = async (item: { id: string; title: string }): Promise<SiteSuggestion> => {
+    const cleanTitle = sanitizeTvmazeSearchTitle(item.title);
+    const searchUrl = `https://www.subs4series.com/search_report.php?search=${encodeURIComponent(
+      cleanTitle
+    )}&searchType=1`.slice(0, 300);
+    try {
+      const resp = await fetchWithTimeout(searchUrl, 3500);
+      if (resp.ok) {
+        const html = await resp.text();
+        const isBotCheck =
+          !html ||
+          /anubis|making sure you['’]?re not a bot|just a moment\.\.\.|cf-browser-verification/i.test(
+            html
+          );
+        if (!isBotCheck) {
+          const $ = cheerio.load(html);
+          let matchedUrl = '';
+          let matchedName = '';
+          $('a[href*="/tv-series/"]').each((_idx, el) => {
+            if (matchedUrl) return;
+            const href = $(el).attr('href')?.trim();
+            if (!href) return;
+            try {
+              const resolved = new URL(href, 'https://www.subs4series.com').toString();
+              if (isAllowedHost(resolved, ['subs4series.com']) && !resolved.includes('search_report.php')) {
+                matchedUrl = resolved.slice(0, 300);
+                matchedName = $(el).text().replace(/\s+/g, ' ').trim().slice(0, 120);
+              }
+            } catch {
+              // ignore malformed href
+            }
+          });
+          if (matchedUrl) {
+            return {
+              id: item.id,
+              url: matchedUrl,
+              showName: matchedName,
+              premieredYear: '',
+              status: '',
+              meta: 'Matched on subs4series.com',
+            };
+          }
+        }
+      }
+    } catch {
+      // Blocked or timed out — fall through to search URL
+    }
+    return {
+      id: item.id,
+      url: searchUrl,
+      showName: '',
+      premieredYear: '',
+      status: '',
+      meta: 'Search link — verify in browser',
+    };
+  };
+
+  const fetchExtSuggestion = async (item: { id: string; title: string }): Promise<SiteSuggestion> => {
+    const cleanTitle = sanitizeTvmazeSearchTitle(item.title);
+    const query = /\b720p\b/i.test(cleanTitle) ? cleanTitle : `${cleanTitle} 720p`;
+    const searchUrl = `https://ext.to/search/?q=${encodeURIComponent(
+      query
+    )}&order=age&sort=desc`.slice(0, 300);
+    try {
+      const resp = await fetchWithTimeout(searchUrl, 3500);
+      if (resp.ok) {
+        const html = await resp.text();
+        const isBotCheck =
+          !html ||
+          /just a moment\.\.\.|cf-browser-verification|checking your browser/i.test(html);
+        if (!isBotCheck) {
+          const $ = cheerio.load(html);
+          let matchedUrl = '';
+          let matchedName = '';
+          $('a[href]').each((_idx, el) => {
+            if (matchedUrl) return;
+            const href = $(el).attr('href')?.trim();
+            if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+            try {
+              const resolved = new URL(href, 'https://ext.to');
+              const resolvedStr = resolved.toString();
+              if (
+                isAllowedHost(resolvedStr, ['ext.to', 'ext2.to', 'extto.com']) &&
+                /^\/(series|shows)\/[^/]+/i.test(resolved.pathname)
+              ) {
+                matchedUrl = resolvedStr.slice(0, 300);
+                matchedName = $(el).text().replace(/\s+/g, ' ').trim().slice(0, 120);
+              }
+            } catch {
+              // ignore malformed href
+            }
+          });
+          if (matchedUrl) {
+            return {
+              id: item.id,
+              url: matchedUrl,
+              showName: matchedName,
+              premieredYear: '',
+              status: '',
+              meta: 'Matched on ext.to',
+            };
+          }
+        }
+      }
+    } catch {
+      // Blocked or timed out — fall through to search URL
+    }
+    return {
+      id: item.id,
+      url: searchUrl,
+      showName: '',
+      premieredYear: '',
+      status: '',
+      meta: 'Search link — verify in browser',
+    };
+  };
+
+  const runSuggestBatches = async (
+    items: Array<{ id: string; title: string }>,
+    fetcher: (item: { id: string; title: string }) => Promise<SiteSuggestion>
+  ): Promise<SiteSuggestion[]> => {
+    const suggestions: SiteSuggestion[] = [];
+    const batchSize = 5;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      const batchResults = await Promise.all(batch.map(fetcher));
+      suggestions.push(...batchResults);
+    }
+    return suggestions;
+  };
+
   app.post('/api/tvmaze-suggest', async (req, res) => {
     try {
-      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
-      const items = rawItems
-        .slice(0, 50)
-        .map((entry: unknown) => {
-          const obj = entry as { id?: unknown; title?: unknown };
-          return {
-            id: typeof obj?.id === 'string' ? obj.id.trim().slice(0, 120) : '',
-            title: typeof obj?.title === 'string' ? obj.title.trim().slice(0, 120) : '',
-          };
-        })
-        .filter((entry: { id: string; title: string }) => Boolean(entry.id && entry.title));
-
+      const items = sanitizeSuggestItems(req.body?.items);
       if (items.length === 0) {
         res.json({ suggestions: [] });
         return;
       }
-
-      const fetchSuggestion = async (item: { id: string; title: string }) => {
-        const cleanTitle = sanitizeTvmazeSearchTitle(item.title);
-        try {
-          const searchRes = await fetchWithTimeout(
-            `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(cleanTitle)}`,
-            5000
-          );
-          if (!searchRes.ok) {
-            return { id: item.id, url: '', showName: '', premieredYear: '', status: '' };
-          }
-          const results = (await searchRes.json()) as Array<{
-            show?: { name?: string; premiered?: string; status?: string; url?: string };
-          }>;
-          const first = Array.isArray(results) ? results[0]?.show : undefined;
-          const rawUrl = typeof first?.url === 'string' ? first.url.trim() : '';
-          const validUrl = extractTvmazeShowId(rawUrl) ? rawUrl.slice(0, 300) : '';
-          return {
-            id: item.id,
-            url: validUrl,
-            showName: typeof first?.name === 'string' ? first.name.slice(0, 120) : '',
-            premieredYear:
-              typeof first?.premiered === 'string' && /^\d{4}/.test(first.premiered)
-                ? first.premiered.slice(0, 4)
-                : '',
-            status: typeof first?.status === 'string' ? first.status.slice(0, 40) : '',
-          };
-        } catch {
-          return { id: item.id, url: '', showName: '', premieredYear: '', status: '' };
-        }
-      };
-
-      const suggestions = [];
-      const batchSize = 5;
-      for (let i = 0; i < items.length; i += batchSize) {
-        const batch = items.slice(i, i + batchSize);
-        const batchResults = await Promise.all(batch.map(fetchSuggestion));
-        suggestions.push(...batchResults);
-      }
-
+      const suggestions = await runSuggestBatches(items, fetchTvmazeSuggestion);
       res.json({ suggestions });
     } catch (err) {
       console.error('Error in /api/tvmaze-suggest:', err);
       res.status(500).json({ error: 'Failed to fetch TVmaze suggestions.' });
+    }
+  });
+
+  app.post('/api/site-suggest', async (req, res) => {
+    try {
+      const rawSite = typeof req.body?.site === 'string' ? req.body.site.trim() : '';
+      if (!ALLOWED_SUGGEST_SITES.has(rawSite as SuggestSite)) {
+        res.status(400).json({ error: 'Invalid site parameter.' });
+        return;
+      }
+      const site = rawSite as SuggestSite;
+      const items = sanitizeSuggestItems(req.body?.items);
+      if (items.length === 0) {
+        res.json({ site, suggestions: [] });
+        return;
+      }
+
+      const fetcherMap: Record<
+        SuggestSite,
+        (item: { id: string; title: string }) => Promise<SiteSuggestion>
+      > = {
+        next_episode: fetchNextEpisodeSuggestion,
+        tvmaze: fetchTvmazeSuggestion,
+        subs4series: fetchSubs4SeriesSuggestion,
+        ext: fetchExtSuggestion,
+      };
+
+      const suggestions = await runSuggestBatches(items, fetcherMap[site]);
+      res.json({ site, suggestions });
+    } catch (err) {
+      console.error('Error in /api/site-suggest:', err);
+      res.status(500).json({ error: 'Failed to fetch site suggestions.' });
     }
   });
 

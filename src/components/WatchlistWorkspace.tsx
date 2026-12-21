@@ -21,6 +21,7 @@ import {
 import {
   SeriesRecord,
   applyMissingSubIncrement,
+  buildExtToSearchUrl,
   buildNextEpisodeUrl,
   buildSubs4SeriesSearchUrl,
   buildTvmazeSearchUrl,
@@ -53,6 +54,7 @@ type FilterKey =
   | 'upcoming'
   | 'ok'
   | 'missing_subs'
+  | 'ended'
   | 'missing'
   | 'star'
   | 'valid_next_episode'
@@ -60,7 +62,9 @@ type FilterKey =
   | 'valid_tvmaze'
   | 'missing_tvmaze'
   | 'valid_subs4series'
-  | 'missing_subs4series';
+  | 'missing_subs4series'
+  | 'valid_ext'
+  | 'missing_ext';
 
 function hasValidNextEpisodeLink(rawUrl?: string): boolean {
   if (!rawUrl) return false;
@@ -111,6 +115,27 @@ function hasValidSubs4SeriesLink(rawUrl?: string): boolean {
   }
 }
 
+function hasValidExtLink(rawUrl?: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (
+      (u.protocol !== 'https:' && u.protocol !== 'http:') ||
+      (host !== 'ext.to' && host !== 'ext2.to' && host !== 'extto.com')
+    ) {
+      return false;
+    }
+    if (u.pathname === '/' || u.pathname === '') return false;
+    if (u.pathname.startsWith('/search')) {
+      return Boolean(u.searchParams.get('q')?.trim());
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function formatDisplayTitle(raw: string): string {
   const cleaned = raw
     .replace(/\s*--\/--\s*/g, ' ')
@@ -122,6 +147,12 @@ function formatDisplayTitle(raw: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
   return cleaned || raw;
+}
+
+function formatIsoToShortDate(isoDate: string): string {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const [yyyy, mm, dd] = isoDate.split('-');
+  return `${dd}/${mm}/${yyyy.slice(2)}`;
 }
 
 function formatAiredRelative(airDate: string, todayIso: string): string {
@@ -148,6 +179,8 @@ const LINK_FILTER_LABELS: Partial<Record<FilterKey, string>> = {
   missing_tvmaze: 'Missing TVmaze link',
   valid_subs4series: 'Valid subs4series.com link',
   missing_subs4series: 'Missing subs4series.com link',
+  valid_ext: 'Valid ext.to link',
+  missing_ext: 'Missing ext.to link',
 };
 
 interface LiveCheckResult {
@@ -174,13 +207,83 @@ interface LiveCheckResult {
   checkedAt: string;
 }
 
-interface TvmazeSuggestDraft {
+type SuggestSite = 'next_episode' | 'tvmaze' | 'subs4series' | 'ext';
+
+interface SuggestDraft {
   url: string;
   checked: boolean;
   showName: string;
   premieredYear: string;
   status: string;
+  meta?: string;
 }
+
+const SITE_SUGGEST_ORDER: SuggestSite[] = ['next_episode', 'tvmaze', 'subs4series', 'ext'];
+
+const SITE_SUGGEST_CONFIG: Record<
+  SuggestSite,
+  {
+    label: string;
+    buttonLabel: string;
+    updateLabel: string;
+    field: 'nextEpisodeUrl' | 'tvmazeUrl' | 'subsUrl' | 'extUrl';
+    filterKey: FilterKey;
+    placeholder: string;
+    invalidMsg: string;
+    emptyMsg: string;
+    validate: (rawUrl?: string) => boolean;
+    buildSearchUrl: (title: string) => string;
+  }
+> = {
+  next_episode: {
+    label: 'next-episode.net',
+    buttonLabel: 'next-episode',
+    updateLabel: 'next-episode Update',
+    field: 'nextEpisodeUrl',
+    filterKey: 'missing_next_episode',
+    placeholder: 'https://next-episode.net/...',
+    invalidMsg: 'Enter a valid next-episode.net URL',
+    emptyMsg: 'No next-episode.net suggestion available',
+    validate: hasValidNextEpisodeLink,
+    buildSearchUrl: buildNextEpisodeUrl,
+  },
+  tvmaze: {
+    label: 'TVmaze',
+    buttonLabel: 'TVmaze',
+    updateLabel: 'TVmaze Update',
+    field: 'tvmazeUrl',
+    filterKey: 'missing_tvmaze',
+    placeholder: 'https://www.tvmaze.com/shows/...',
+    invalidMsg: 'Enter a valid tvmaze.com/shows/... URL',
+    emptyMsg: 'No TVmaze match found',
+    validate: hasValidTvmazeLink,
+    buildSearchUrl: buildTvmazeSearchUrl,
+  },
+  subs4series: {
+    label: 'subs4series.com',
+    buttonLabel: 'subs4series',
+    updateLabel: 'subs4series Update',
+    field: 'subsUrl',
+    filterKey: 'missing_subs4series',
+    placeholder: 'https://www.subs4series.com/...',
+    invalidMsg: 'Enter a valid subs4series.com URL',
+    emptyMsg: 'No subs4series.com suggestion available',
+    validate: hasValidSubs4SeriesLink,
+    buildSearchUrl: buildSubs4SeriesSearchUrl,
+  },
+  ext: {
+    label: 'ext.to',
+    buttonLabel: 'ext.to',
+    updateLabel: 'ext.to Update',
+    field: 'extUrl',
+    filterKey: 'missing_ext',
+    placeholder: 'https://ext.to/search/?q=...',
+    invalidMsg: 'Enter a valid ext.to URL',
+    emptyMsg: 'No ext.to suggestion available',
+    validate: hasValidExtLink,
+    buildSearchUrl: buildExtToSearchUrl,
+  },
+};
 
 interface WatchlistWorkspaceProps {
   user: User;
@@ -206,11 +309,11 @@ export function WatchlistWorkspace({
   const [liveResults, setLiveResults] = useState<Record<string, LiveCheckResult>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [copiedAll, setCopiedAll] = useState(false);
-  const [tvmazeSuggestMode, setTvmazeSuggestMode] = useState(false);
-  const [loadingTvmazeSuggest, setLoadingTvmazeSuggest] = useState(false);
-  const [savingTvmazeUpdate, setSavingTvmazeUpdate] = useState(false);
+  const [activeSuggestSite, setActiveSuggestSite] = useState<SuggestSite | null>(null);
+  const [loadingSuggestSite, setLoadingSuggestSite] = useState<SuggestSite | null>(null);
+  const [savingSuggestUpdate, setSavingSuggestUpdate] = useState(false);
   const [suggestTargetIds, setSuggestTargetIds] = useState<string[]>([]);
-  const [suggestDrafts, setSuggestDrafts] = useState<Record<string, TvmazeSuggestDraft>>({});
+  const [suggestDrafts, setSuggestDrafts] = useState<Record<string, SuggestDraft>>({});
   const [checkedMissedIds, setCheckedMissedIds] = useState<Record<string, boolean>>({});
   const autoCheckUidRef = useRef<string | null>(null);
   const cancelAutoCheckRef = useRef(false);
@@ -238,7 +341,7 @@ export function WatchlistWorkspace({
 
   const filteredSeries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const targetSet = tvmazeSuggestMode ? new Set(suggestTargetIds) : null;
+    const targetSet = activeSuggestSite ? new Set(suggestTargetIds) : null;
     return sortedSeries.filter((item) => {
       if (targetSet) {
         if (!targetSet.has(item.id)) return false;
@@ -248,6 +351,8 @@ export function WatchlistWorkspace({
           if (!isSeriesUpcoming(item, todayIso)) return false;
         } else if (statusFilter === 'missing_subs') {
           if (item.subStatus !== 'missing' && item.subStatus !== 'star') return false;
+        } else if (statusFilter === 'ended') {
+          if (!isSeriesEndedOrCanceled(item)) return false;
         } else if (statusFilter === 'ok' || statusFilter === 'missing' || statusFilter === 'star') {
           if (item.subStatus !== statusFilter) return false;
         } else if (statusFilter === 'valid_next_episode') {
@@ -262,12 +367,16 @@ export function WatchlistWorkspace({
           if (!hasValidSubs4SeriesLink(item.subsUrl)) return false;
         } else if (statusFilter === 'missing_subs4series') {
           if (hasValidSubs4SeriesLink(item.subsUrl)) return false;
+        } else if (statusFilter === 'valid_ext') {
+          if (!hasValidExtLink(item.extUrl)) return false;
+        } else if (statusFilter === 'missing_ext') {
+          if (hasValidExtLink(item.extUrl)) return false;
         }
       }
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [sortedSeries, searchQuery, statusFilter, liveResults, tvmazeSuggestMode, suggestTargetIds, todayIso]);
+  }, [sortedSeries, searchQuery, statusFilter, liveResults, activeSuggestSite, suggestTargetIds, todayIso]);
 
   const activeFilteredSeries = useMemo(
     () => filteredSeries.filter((item) => !isSeriesEndedOrCanceled(item)),
@@ -299,26 +408,31 @@ export function WatchlistWorkspace({
     let missing = 0;
     let star = 0;
     let upcoming = 0;
+    let ended = 0;
     let validNextEpisode = 0;
     let validTvmaze = 0;
     let validSubs4Series = 0;
+    let validExt = 0;
 
     for (const item of series) {
       if (item.subStatus === 'star') star += 1;
       else if (item.subStatus === 'missing') missing += 1;
       else ok += 1;
 
-      if (isSeriesUpcoming(item, todayIso)) upcoming += 1;
+      if (isSeriesEndedOrCanceled(item)) ended += 1;
+      else if (isSeriesUpcoming(item, todayIso)) upcoming += 1;
 
       if (hasValidNextEpisodeLink(item.nextEpisodeUrl)) validNextEpisode += 1;
       const resolvedTvmaze = item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl;
       if (hasValidTvmazeLink(resolvedTvmaze)) validTvmaze += 1;
       if (hasValidSubs4SeriesLink(item.subsUrl)) validSubs4Series += 1;
+      if (hasValidExtLink(item.extUrl)) validExt += 1;
     }
 
     return {
       total: series.length,
       upcoming,
+      ended,
       ok,
       missing,
       star,
@@ -329,11 +443,20 @@ export function WatchlistWorkspace({
       missingTvmaze: series.length - validTvmaze,
       validSubs4Series,
       missingSubs4Series: series.length - validSubs4Series,
+      validExt,
+      missingExt: series.length - validExt,
     };
   }, [series, liveResults, todayIso]);
 
-  const exitTvmazeSuggest = (nextFilter: FilterKey = 'all') => {
-    setTvmazeSuggestMode(false);
+  const missingCountBySite: Record<SuggestSite, number> = {
+    next_episode: counts.missingNextEpisode,
+    tvmaze: counts.missingTvmaze,
+    subs4series: counts.missingSubs4Series,
+    ext: counts.missingExt,
+  };
+
+  const exitSiteSuggest = (nextFilter: FilterKey = 'all') => {
+    setActiveSuggestSite(null);
     setSuggestTargetIds([]);
     setSuggestDrafts({});
     setStatusFilter(nextFilter);
@@ -341,8 +464,8 @@ export function WatchlistWorkspace({
 
   const applySummaryFilter = (nextFilter: FilterKey) => {
     setActiveTab('watchlist');
-    if (tvmazeSuggestMode) {
-      exitTvmazeSuggest(nextFilter);
+    if (activeSuggestSite) {
+      exitSiteSuggest(nextFilter);
     } else {
       setStatusFilter(nextFilter);
     }
@@ -462,35 +585,46 @@ export function WatchlistWorkspace({
     showToast(`Checked ${sortedSeries.length} series.`);
   };
 
-  const handleTvmazeSuggest = async () => {
-    if (loadingTvmazeSuggest || checkingAll) return;
+  const handleSiteSuggest = async (site: SuggestSite) => {
+    if (loadingSuggestSite || savingSuggestUpdate || checkingAll) return;
     cancelAutoCheckRef.current = true;
+    const cfg = SITE_SUGGEST_CONFIG[site];
     const targets = sortedSeries.filter((item) => {
-      const resolvedTvmaze = item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl;
-      return !hasValidTvmazeLink(resolvedTvmaze);
+      const currentUrl =
+        site === 'tvmaze'
+          ? item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl
+          : item[cfg.field];
+      return !cfg.validate(currentUrl);
     });
     if (targets.length === 0) {
-      showToast('All series already have valid TVmaze links.');
+      showToast(`All series already have valid ${cfg.label} links.`);
       return;
     }
 
-    setLoadingTvmazeSuggest(true);
+    setLoadingSuggestSite(site);
     try {
-      const drafts: Record<string, TvmazeSuggestDraft> = {};
+      const drafts: Record<string, SuggestDraft> = {};
       for (const t of targets) {
-        drafts[t.id] = { url: '', checked: false, showName: '', premieredYear: '', status: '' };
+        drafts[t.id] = {
+          url: '',
+          checked: false,
+          showName: '',
+          premieredYear: '',
+          status: '',
+          meta: '',
+        };
       }
 
       const chunkSize = 50;
       for (let i = 0; i < targets.length; i += chunkSize) {
         const chunk = targets.slice(i, i + chunkSize).map((t) => ({ id: t.id, title: t.title }));
-        const res = await fetch('/api/tvmaze-suggest', {
+        const res = await fetch('/api/site-suggest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items: chunk }),
+          body: JSON.stringify({ site, items: chunk }),
         });
         if (!res.ok) {
-          throw new Error('Could not fetch TVmaze suggestions.');
+          throw new Error(`Could not fetch ${cfg.label} suggestions.`);
         }
         const data = (await res.json()) as {
           suggestions?: Array<{
@@ -499,6 +633,7 @@ export function WatchlistWorkspace({
             showName: string;
             premieredYear: string;
             status: string;
+            meta?: string;
           }>;
         };
         for (const sug of data.suggestions ?? []) {
@@ -508,28 +643,31 @@ export function WatchlistWorkspace({
             showName: sug.showName || '',
             premieredYear: sug.premieredYear || '',
             status: sug.status || '',
+            meta: sug.meta || '',
           };
         }
       }
 
-      const foundCount = Object.values(drafts).filter((d) => hasValidTvmazeLink(d.url)).length;
+      const foundCount = Object.values(drafts).filter((d) => cfg.validate(d.url)).length;
       setSuggestTargetIds(targets.map((t) => t.id));
       setSuggestDrafts(drafts);
-      setStatusFilter('missing_tvmaze');
-      setTvmazeSuggestMode(true);
+      setStatusFilter(cfg.filterKey);
+      setActiveSuggestSite(site);
       showToast(
-        `Found TVmaze matches for ${foundCount} of ${targets.length} missing series. Check each approved row, then click TVMaze Update.`
+        `Prepared ${cfg.label} suggestions for ${foundCount} of ${targets.length} missing series. Check each approved row, then click ${cfg.updateLabel}.`
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to suggest TVmaze links.');
+      showToast(err instanceof Error ? err.message : `Failed to suggest ${cfg.label} links.`);
     } finally {
-      setLoadingTvmazeSuggest(false);
+      setLoadingSuggestSite(null);
     }
   };
 
-  const handleTvmazeUpdate = async () => {
-    if (savingTvmazeUpdate) return;
-    setSavingTvmazeUpdate(true);
+  const handleSiteUpdate = async () => {
+    if (savingSuggestUpdate || !activeSuggestSite) return;
+    const site = activeSuggestSite;
+    const cfg = SITE_SUGGEST_CONFIG[site];
+    setSavingSuggestUpdate(true);
     let saved = 0;
     let unchanged = 0;
     let invalidChecked = 0;
@@ -543,27 +681,27 @@ export function WatchlistWorkspace({
           continue;
         }
         const trimmedUrl = draft.url.trim().slice(0, 300);
-        if (!hasValidTvmazeLink(trimmedUrl)) {
+        if (!cfg.validate(trimmedUrl)) {
           invalidChecked += 1;
           continue;
         }
         await updateSeriesEntry(user.uid, item.id, item, {
-          tvmazeUrl: trimmedUrl,
-          ...(draft.status ? { showStatus: draft.status } : {}),
+          [cfg.field]: trimmedUrl,
+          ...(site === 'tvmaze' && draft.status ? { showStatus: draft.status } : {}),
         });
         saved += 1;
       }
 
-      exitTvmazeSuggest('all');
+      exitSiteSuggest('all');
 
-      const parts = [`Saved ${saved} TVmaze link${saved === 1 ? '' : 's'}`];
+      const parts = [`Saved ${saved} ${cfg.label} link${saved === 1 ? '' : 's'}`];
       if (unchanged > 0) parts.push(`${unchanged} left unchanged`);
       if (invalidChecked > 0) parts.push(`${invalidChecked} checked skipped (invalid URL)`);
       showToast(`${parts.join(' · ')}.`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update TVmaze links.');
+      showToast(err instanceof Error ? err.message : `Failed to update ${cfg.label} links.`);
     } finally {
-      setSavingTvmazeUpdate(false);
+      setSavingSuggestUpdate(false);
     }
   };
 
@@ -692,16 +830,25 @@ export function WatchlistWorkspace({
     return (
       <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
         <td className="py-3 px-4 align-top whitespace-nowrap">
-          <div className="font-mono tabular-nums font-medium text-slate-900">
-            {formatIsoToDayMonth(item.airDate)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            {dateState}
-          </div>
-          {!item.airDate && recentDate && (
-            <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
-              Last {formatIsoToDayMonth(recentDate)}
+          {endedOrCanceled ? (
+            <div className="font-mono tabular-nums text-xs font-medium text-slate-700">
+              {item.showStatus || 'Ended'}
+              {recentDate ? ` ${formatIsoToShortDate(recentDate)}` : ''}
             </div>
+          ) : (
+            <>
+              <div className="font-mono tabular-nums font-medium text-slate-900">
+                {formatIsoToDayMonth(item.airDate)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {dateState}
+              </div>
+              {!item.airDate && recentDate && (
+                <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
+                  Last {formatIsoToDayMonth(recentDate)}
+                </div>
+              )}
+            </>
           )}
         </td>
 
@@ -709,7 +856,6 @@ export function WatchlistWorkspace({
           {item.subStatus === 'star' ? (
             <div className="flex items-center gap-1.5 text-red-700">
               <Asterisk className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono font-semibold text-xs">*</span>
               <span className="text-xs">No subs</span>
             </div>
           ) : item.subStatus === 'missing' ? (
@@ -730,7 +876,7 @@ export function WatchlistWorkspace({
 
         <td className="py-3 px-4 align-top">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {tvmazeSuggestMode && (
+            {activeSuggestSite && (
               <input
                 type="checkbox"
                 checked={Boolean(suggestDrafts[item.id]?.checked)}
@@ -743,6 +889,7 @@ export function WatchlistWorkspace({
                       showName: '',
                       premieredYear: '',
                       status: '',
+                      meta: '',
                     };
                     return {
                       ...prev,
@@ -750,7 +897,7 @@ export function WatchlistWorkspace({
                     };
                   });
                 }}
-                aria-label={`Confirm TVmaze link for ${item.title}`}
+                aria-label={`Confirm ${SITE_SUGGEST_CONFIG[activeSuggestSite].label} link for ${item.title}`}
                 className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer shrink-0"
               />
             )}
@@ -763,33 +910,30 @@ export function WatchlistWorkspace({
               <span className="text-red-700">
                 S{String(item.season).padStart(2, '0')}
               </span>
-              <span className="text-blue-700">
+              <span className={endedOrCanceled ? 'text-black' : 'text-blue-700'}>
                 E{item.episodeExpr.replace(/\d+/g, (n) => n.padStart(2, '0'))}
               </span>
             </span>
-            {item.fromSeasonStart && (
-              <>
-                <span className="text-slate-400 text-[11px]" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-slate-500 text-[11px]">Season-start rule active</span>
-              </>
-            )}
           </div>
         </td>
 
         <td className="py-3 px-4 align-top max-w-xs">
-          {tvmazeSuggestMode ? (
+          {activeSuggestSite ? (
             (() => {
+              const cfg = SITE_SUGGEST_CONFIG[activeSuggestSite];
               const draft = suggestDrafts[item.id] ?? {
                 url: '',
                 checked: false,
                 showName: '',
                 premieredYear: '',
                 status: '',
+                meta: '',
               };
-              const isValidDraft = hasValidTvmazeLink(draft.url);
+              const isValidDraft = cfg.validate(draft.url);
               const canOpen = /^https?:\/\//i.test(draft.url.trim());
+              const matchSummary = [draft.showName, draft.premieredYear, draft.status]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <div className="space-y-1.5 min-w-[240px]">
                   <div className="flex items-center gap-1.5">
@@ -803,8 +947,8 @@ export function WatchlistWorkspace({
                           [item.id]: { ...draft, url },
                         }));
                       }}
-                      placeholder="https://www.tvmaze.com/shows/..."
-                      aria-label={`Suggested TVmaze link for ${item.title}`}
+                      placeholder={cfg.placeholder}
+                      aria-label={`Suggested ${cfg.label} link for ${item.title}`}
                       className="w-full px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                     {canOpen && (
@@ -813,7 +957,7 @@ export function WatchlistWorkspace({
                         target="_blank"
                         rel="noopener noreferrer"
                         title="Open link to verify"
-                        aria-label={`Open suggested TVmaze link for ${item.title}`}
+                        aria-label={`Open suggested ${cfg.label} link for ${item.title}`}
                         className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-md border border-slate-200 shrink-0"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
@@ -822,22 +966,19 @@ export function WatchlistWorkspace({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     {draft.checked && !isValidDraft ? (
-                      <span className="text-red-700">
-                        Enter a valid tvmaze.com/shows/... URL
-                      </span>
-                    ) : draft.showName ? (
+                      <span className="text-red-700">{cfg.invalidMsg}</span>
+                    ) : matchSummary ? (
                       <span className="text-slate-600 truncate">
-                        {draft.showName}
-                        {draft.premieredYear ? ` · ${draft.premieredYear}` : ''}
-                        {draft.status ? ` · ${draft.status}` : ''}
+                        {matchSummary}
+                        {draft.meta ? ` · ${draft.meta}` : ''}
                       </span>
+                    ) : draft.meta ? (
+                      <span className="text-slate-500">{draft.meta}</span>
                     ) : (
-                      <span className="text-slate-500">
-                        No TVmaze match found
-                      </span>
+                      <span className="text-slate-500">{cfg.emptyMsg}</span>
                     )}
                     <a
-                      href={buildTvmazeSearchUrl(item.title)}
+                      href={cfg.buildSearchUrl(item.title)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-blue-700 hover:underline whitespace-nowrap shrink-0"
@@ -874,7 +1015,7 @@ export function WatchlistWorkspace({
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
-                <div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <a
                     href={
                       item.tvmazeUrl ||
@@ -890,6 +1031,18 @@ export function WatchlistWorkspace({
                         ? 'TVmaze'
                         : 'TVmaze (search)'}
                     </span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <a
+                    href={item.extUrl || buildExtToSearchUrl(item.title)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                  >
+                    <span>{item.extUrl ? 'ext.to' : 'ext.to (search)'}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -1110,6 +1263,13 @@ export function WatchlistWorkspace({
                   validCount: counts.validSubs4Series,
                   missingCount: counts.missingSubs4Series,
                 },
+                {
+                  validKey: 'valid_ext' as FilterKey,
+                  missingKey: 'missing_ext' as FilterKey,
+                  label: 'ext.to',
+                  validCount: counts.validExt,
+                  missingCount: counts.missingExt,
+                },
               ]
             ).map((row) => {
               const isValidActive = activeTab === 'watchlist' && statusFilter === row.validKey;
@@ -1200,56 +1360,15 @@ export function WatchlistWorkspace({
 
           <div className="flex items-center gap-3 shrink-0">
             {activeTab === 'watchlist' && series.length > 0 && (
-              <>
-                {tvmazeSuggestMode ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        exitTvmazeSuggest('all');
-                        showToast('TVmaze suggestions discarded.');
-                      }}
-                      disabled={savingTvmazeUpdate}
-                      className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleTvmazeUpdate}
-                      disabled={savingTvmazeUpdate}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{savingTvmazeUpdate ? 'Updating...' : 'TVMaze Update'}</span>
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleTvmazeSuggest}
-                    disabled={loadingTvmazeSuggest || checkingAll || counts.missingTvmaze === 0}
-                    title={
-                      counts.missingTvmaze === 0
-                        ? 'All series already have valid TVmaze links'
-                        : 'Show series missing TVmaze links with the first TVmaze search match'
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>{loadingTvmazeSuggest ? 'Searching...' : 'TVMaze Suggest'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCheckAll}
-                  disabled={checkingAll || tvmazeSuggestMode}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
-                  <span>{checkingAll ? 'Checking...' : 'Check All'}</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleCheckAll}
+                disabled={checkingAll || Boolean(activeSuggestSite)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingAll ? 'animate-spin' : ''}`} />
+                <span>{checkingAll ? 'Checking...' : 'Check All'}</span>
+              </button>
             )}
             <button
               type="button"
@@ -1292,7 +1411,7 @@ export function WatchlistWorkspace({
 
           {activeTab === 'watchlist' && (
             <>
-              {!loadingSeries && !tvmazeSuggestMode && missedSeries.length > 0 && (
+              {!loadingSeries && !activeSuggestSite && missedSeries.length > 0 && (
                 <section
                   aria-labelledby="missed-episodes-heading"
                   className="bg-white border border-slate-200 rounded-xl overflow-hidden"
@@ -1361,6 +1480,70 @@ export function WatchlistWorkspace({
                 </section>
               )}
 
+              {/* Separate Suggest Controls (one per site) */}
+              {!loadingSeries && series.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-500 mr-0.5">Suggest:</span>
+                  {SITE_SUGGEST_ORDER.map((site) => {
+                    const cfg = SITE_SUGGEST_CONFIG[site];
+                    const missingCount = missingCountBySite[site];
+                    const isActive = activeSuggestSite === site;
+                    const isLoading = loadingSuggestSite === site;
+                    if (isActive) {
+                      return (
+                        <div key={site} className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleSiteUpdate}
+                            disabled={savingSuggestUpdate}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{savingSuggestUpdate ? 'Updating...' : cfg.updateLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              exitSiteSuggest('all');
+                              showToast(`${cfg.label} suggestions discarded.`);
+                            }}
+                            disabled={savingSuggestUpdate}
+                            className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={site}
+                        type="button"
+                        onClick={() => void handleSiteSuggest(site)}
+                        disabled={
+                          Boolean(loadingSuggestSite) ||
+                          savingSuggestUpdate ||
+                          checkingAll ||
+                          missingCount === 0
+                        }
+                        title={
+                          missingCount === 0
+                            ? `All series already have valid ${cfg.label} links`
+                            : `Show series missing ${cfg.label} links with suggested URLs`
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        <Search className="w-3 h-3 text-slate-400" />
+                        <span>{isLoading ? 'Searching...' : cfg.buttonLabel}</span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                          {missingCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Filter & Keep Quick-Copy Toolbar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
@@ -1382,17 +1565,18 @@ export function WatchlistWorkspace({
                         { key: 'upcoming', label: `Upcoming (${counts.upcoming})` },
                         { key: 'ok', label: `Ready (${counts.ok})` },
                         { key: 'missing_subs', label: `Missing Subs (${counts.missingSubs})` },
+                        { key: 'ended', label: `Ended (${counts.ended})` },
                       ] as const
                     ).map((tab) => (
                       <button
                         key={tab.key}
                         type="button"
                         onClick={() => {
-                          if (tvmazeSuggestMode) exitTvmazeSuggest(tab.key);
+                          if (activeSuggestSite) exitSiteSuggest(tab.key);
                           else setStatusFilter(tab.key);
                         }}
                         className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                          !tvmazeSuggestMode && statusFilter === tab.key
+                          !activeSuggestSite && statusFilter === tab.key
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -1402,7 +1586,7 @@ export function WatchlistWorkspace({
                     ))}
                   </div>
 
-                  {!tvmazeSuggestMode && LINK_FILTER_LABELS[statusFilter] && (
+                  {!activeSuggestSite && LINK_FILTER_LABELS[statusFilter] && (
                     <div className="inline-flex items-center gap-2 text-xs text-blue-800">
                       <span>Filtered: {LINK_FILTER_LABELS[statusFilter]}</span>
                       <button
@@ -1490,11 +1674,15 @@ export function WatchlistWorkspace({
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {tvmazeSuggestMode && (
+                  {activeSuggestSite && (
                     <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900">
                       <span>
-                        Check each series with the right TVmaze link, edit any link if needed, then click{' '}
-                        <span className="font-semibold">TVMaze Update</span>. Unchecked series keep no suggested link.
+                        Check each series with the right {SITE_SUGGEST_CONFIG[activeSuggestSite].label}{' '}
+                        link, edit any link if needed, then click{' '}
+                        <span className="font-semibold">
+                          {SITE_SUGGEST_CONFIG[activeSuggestSite].updateLabel}
+                        </span>
+                        . Unchecked series remain unchanged.
                       </span>
                       <span className="font-mono tabular-nums font-semibold shrink-0">
                         {

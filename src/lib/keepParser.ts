@@ -13,6 +13,7 @@ export interface SeriesRecord {
   nextEpisodeUrl: string;
   tvmazeUrl?: string;
   subsUrl: string;
+  extUrl?: string;
   lastCheckNote: string;
   lastCheckedAt: string;
   showStatus?: string;
@@ -95,6 +96,12 @@ export function buildTvmazeSearchUrl(title: string): string {
 
 export function buildSubs4SeriesSearchUrl(title: string): string {
   return `https://www.subs4series.com/search_report.php?search=${encodeURIComponent(title.trim())}&searchType=1`;
+}
+
+export function buildExtToSearchUrl(title: string): string {
+  const cleanTitle = sanitizeTvmazeSearchTitle(title);
+  const query = /\b720p\b/i.test(cleanTitle) ? cleanTitle : `${cleanTitle} 720p`;
+  return `https://ext.to/search/?q=${encodeURIComponent(query)}&order=age&sort=desc`;
 }
 
 /**

@@ -67,6 +67,7 @@ service cloud.firestore {
           'nextEpisodeUrl',
           'tvmazeUrl',
           'subsUrl',
+          'extUrl',
           'lastCheckNote',
           'lastCheckedAt',
           'showStatus',
@@ -101,6 +102,7 @@ service cloud.firestore {
         && (!('tvmazeUrl' in data) || (data.tvmazeUrl is string && data.tvmazeUrl.size() <= 300))
         && data.subsUrl is string
         && data.subsUrl.size() <= 300
+        && (!('extUrl' in data) || (data.extUrl is string && data.extUrl.size() <= 300))
         && data.lastCheckNote is string
         && data.lastCheckNote.size() <= 240
         && data.lastCheckedAt is string
@@ -157,6 +159,7 @@ service cloud.firestore {
               'nextEpisodeUrl',
               'tvmazeUrl',
               'subsUrl',
+              'extUrl',
               'lastCheckNote',
               'lastCheckedAt',
               'showStatus',
@@ -180,6 +183,7 @@ service cloud.firestore {
               'nextEpisodeUrl',
               'tvmazeUrl',
               'subsUrl',
+              'extUrl',
               'lastCheckNote',
               'lastCheckedAt',
               'showStatus',

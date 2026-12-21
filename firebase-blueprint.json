@@ -94,6 +94,11 @@
           "description": "URL to the series or search page on subs4series.com.",
           "maxLength": 300
         },
+        "extUrl": {
+          "type": "string",
+          "description": "Optional URL to the series or search page on ext.to.",
+          "maxLength": 300
+        },
         "lastCheckNote": {
           "type": "string",
           "description": "Summary of the last automated schedule/subtitle check.",
