@@ -1,0 +1,194 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'trailingStar', 'autoPromoteFourDashes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trailingStar', 'autoPromoteFourDashes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.trailingStar is bool
+        && data.autoPromoteFourDashes is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeriesEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'airDate',
+          'season',
+          'episodeExpr',
+          'subStatus',
+          'missingCount',
+          'fromSeasonStart',
+          'nextEpisodeUrl',
+          'subsUrl',
+          'lastCheckNote',
+          'lastCheckedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'airDate',
+          'season',
+          'episodeExpr',
+          'subStatus',
+          'missingCount',
+          'fromSeasonStart',
+          'nextEpisodeUrl',
+          'tvmazeUrl',
+          'subsUrl',
+          'lastCheckNote',
+          'lastCheckedAt',
+          'showStatus',
+          'lastAiredDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.airDate is string
+        && data.airDate.size() <= 10
+        && data.airDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')
+        && data.season is int
+        && data.season >= 1
+        && data.season <= 99
+        && data.episodeExpr is string
+        && data.episodeExpr.size() >= 1
+        && data.episodeExpr.size() <= 24
+        && data.episodeExpr.matches('^[0-9]+([_\\-][0-9]+)*$')
+        && data.subStatus is string
+        && data.subStatus in ['ok', 'missing', 'star']
+        && data.missingCount is int
+        && data.missingCount >= 0
+        && data.missingCount <= 4
+        && data.fromSeasonStart is bool
+        && data.nextEpisodeUrl is string
+        && data.nextEpisodeUrl.size() <= 300
+        && (!('tvmazeUrl' in data) || (data.tvmazeUrl is string && data.tvmazeUrl.size() <= 300))
+        && data.subsUrl is string
+        && data.subsUrl.size() <= 300
+        && data.lastCheckNote is string
+        && data.lastCheckNote.size() <= 240
+        && data.lastCheckedAt is string
+        && data.lastCheckedAt.size() <= 40
+        && (!('showStatus' in data) || (data.showStatus is string && data.showStatus.size() <= 40))
+        && (!('lastAiredDate' in data) || (data.lastAiredDate is string && data.lastAiredDate.size() <= 10 && data.lastAiredDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trailingStar', 'autoPromoteFourDashes', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /series/{seriesId} {
+        allow get: if isValidId(userId) && isValidId(seriesId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(seriesId)
+          && isOwner(userId)
+          && isValidSeriesEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(seriesId)
+          && isOwner(userId)
+          && isValidSeriesEntry(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Manual edit or episode advancement
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'airDate',
+              'season',
+              'episodeExpr',
+              'subStatus',
+              'missingCount',
+              'fromSeasonStart',
+              'nextEpisodeUrl',
+              'tvmazeUrl',
+              'subsUrl',
+              'lastCheckNote',
+              'lastCheckedAt',
+              'showStatus',
+              'lastAiredDate',
+              'updatedAt'
+            ])
+            ||
+            // Action 2: Subtitle status / dash counter update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'subStatus',
+              'missingCount',
+              'fromSeasonStart',
+              'updatedAt'
+            ])
+            ||
+            // Action 3: Automated schedule & subtitle check update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'airDate',
+              'season',
+              'episodeExpr',
+              'nextEpisodeUrl',
+              'tvmazeUrl',
+              'subsUrl',
+              'lastCheckNote',
+              'lastCheckedAt',
+              'showStatus',
+              'lastAiredDate',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(seriesId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

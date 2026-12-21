@@ -1,0 +1,8 @@
+{
+  "name": "SeriesKeep",
+  "description": "Automated TV series schedule and Greek subtitle tracker with Google Keep note import/export, next-episode.net schedule checks, and subs4series.com lookup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

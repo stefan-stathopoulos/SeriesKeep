@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User-level formatting and tracking preferences for the series watchlist.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trailingStar": {
+          "type": "boolean",
+          "description": "Whether Keep export appends a trailing * after episode code when subStatus is star."
+        },
+        "autoPromoteFourDashes": {
+          "type": "boolean",
+          "description": "Automatically promote 4 missing episodes (----) to *."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "trailingStar", "autoPromoteFourDashes", "createdAt", "updatedAt"]
+    },
+    "SeriesEntry": {
+      "title": "SeriesEntry",
+      "description": "A tracked TV series with next air date, season/episode expression, and Greek subtitle status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Name of the TV series.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "airDate": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD or empty string when schedule is unknown.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "season": {
+          "type": "integer",
+          "description": "Current tracked season number (1-99)."
+        },
+        "episodeExpr": {
+          "type": "string",
+          "description": "Episode number or range (e.g., 12, 5_6, 1-8).",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[0-9]+([_\\-][0-9]+)*$"
+        },
+        "subStatus": {
+          "type": "string",
+          "description": "Greek subtitle tracking status.",
+          "enum": ["ok", "missing", "star"]
+        },
+        "missingCount": {
+          "type": "integer",
+          "description": "Consecutive episodes without Greek subtitles (0-4)."
+        },
+        "fromSeasonStart": {
+          "type": "boolean",
+          "description": "Whether missing subtitles started from episode 1 of the season."
+        },
+        "nextEpisodeUrl": {
+          "type": "string",
+          "description": "URL to the series page on next-episode.net.",
+          "maxLength": 300
+        },
+        "tvmazeUrl": {
+          "type": "string",
+          "description": "Optional URL to the series page on tvmaze.com.",
+          "maxLength": 300
+        },
+        "subsUrl": {
+          "type": "string",
+          "description": "URL to the series or search page on subs4series.com.",
+          "maxLength": 300
+        },
+        "lastCheckNote": {
+          "type": "string",
+          "description": "Summary of the last automated schedule/subtitle check.",
+          "maxLength": 240
+        },
+        "lastCheckedAt": {
+          "type": "string",
+          "description": "ISO timestamp of the last check.",
+          "maxLength": 40
+        },
+        "showStatus": {
+          "type": "string",
+          "description": "Optional lifecycle status of the series (e.g., Running, Ended, Canceled, To Be Determined, In Development).",
+          "maxLength": 40
+        },
+        "lastAiredDate": {
+          "type": "string",
+          "description": "Optional ISO date YYYY-MM-DD of the most recently aired episode.",
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "airDate",
+        "season",
+        "episodeExpr",
+        "subStatus",
+        "missingCount",
+        "fromSeasonStart",
+        "nextEpisodeUrl",
+        "subsUrl",
+        "lastCheckNote",
+        "lastCheckedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user preferences document."
+    },
+    "/users/{userId}/series/{seriesId}": {
+      "schema": { "$ref": "#/entities/SeriesEntry" },
+      "description": "Tracked series items owned by the user."
+    }
+  }
+}
