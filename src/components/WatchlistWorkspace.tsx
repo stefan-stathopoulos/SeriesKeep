@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Asterisk,
@@ -212,6 +212,18 @@ export function WatchlistWorkspace({
   const [suggestTargetIds, setSuggestTargetIds] = useState<string[]>([]);
   const [suggestDrafts, setSuggestDrafts] = useState<Record<string, TvmazeSuggestDraft>>({});
   const [checkedMissedIds, setCheckedMissedIds] = useState<Record<string, boolean>>({});
+  const autoCheckUidRef = useRef<string | null>(null);
+  const cancelAutoCheckRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const AUTO_CHECK_STALE_MS = 12 * 60 * 60 * 1000;
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -336,7 +348,7 @@ export function WatchlistWorkspace({
     }
   };
 
-  const handleCheckSeries = async (item: SeriesRecord) => {
+  const handleCheckSeries = async (item: SeriesRecord, quiet = false) => {
     setCheckingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       const res = await fetch('/api/check-series', {
@@ -399,14 +411,49 @@ export function WatchlistWorkspace({
 
       await updateSeriesEntry(user.uid, item.id, item, patch);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not check series.');
+      if (!quiet) {
+        showToast(err instanceof Error ? err.message : 'Could not check series.');
+      }
     } finally {
       setCheckingIds((prev) => ({ ...prev, [item.id]: false }));
     }
   };
 
+  useEffect(() => {
+    if (loadingSeries || series.length === 0) return;
+    if (autoCheckUidRef.current === user.uid) return;
+    autoCheckUidRef.current = user.uid;
+    cancelAutoCheckRef.current = false;
+
+    const nowMs = Date.now();
+    const staleItems = sortSeriesList(series, todayIso).filter((item) => {
+      if (isSeriesEndedOrCanceled(item)) return false;
+      if (!item.lastCheckedAt) return true;
+      const checkedMs = Date.parse(item.lastCheckedAt);
+      if (Number.isNaN(checkedMs)) return true;
+      return nowMs - checkedMs >= AUTO_CHECK_STALE_MS;
+    });
+
+    if (staleItems.length === 0) return;
+
+    void (async () => {
+      let updatedCount = 0;
+      for (const item of staleItems) {
+        if (!isMountedRef.current || cancelAutoCheckRef.current) break;
+        await handleCheckSeries(item, true);
+        updatedCount += 1;
+      }
+      if (isMountedRef.current && !cancelAutoCheckRef.current && updatedCount > 0) {
+        showToast(
+          `Auto-checked ${updatedCount} series not updated in the last 12 hours.`
+        );
+      }
+    })();
+  }, [loadingSeries, series, user.uid, todayIso]);
+
   const handleCheckAll = async () => {
     if (sortedSeries.length === 0 || checkingAll) return;
+    cancelAutoCheckRef.current = true;
     setCheckingAll(true);
     for (const item of sortedSeries) {
       await handleCheckSeries(item);
@@ -417,6 +464,7 @@ export function WatchlistWorkspace({
 
   const handleTvmazeSuggest = async () => {
     if (loadingTvmazeSuggest || checkingAll) return;
+    cancelAutoCheckRef.current = true;
     const targets = sortedSeries.filter((item) => {
       const resolvedTvmaze = item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl;
       return !hasValidTvmazeLink(resolvedTvmaze);
