@@ -339,19 +339,22 @@ async function lookupTvmaze(
 
     // If user already advanced past TVmaze's nextepisode (e.g. checked off S06E05 -> S06E06),
     // stay on their tracked episode and fetch its scheduled airdate instead of reverting.
+    // Never return an already-past airdate when TVmaze has no upcoming nextepisode (e.g. Beef).
     if (
       currentSeason &&
       Number.isFinite(currentFirstEp) &&
-      (!nextEp || isAheadOf(currentSeason, currentFirstEp, nextEp.season, nextEp.number))
+      (nextEp ? isAheadOf(currentSeason, currentFirstEp, nextEp.season, nextEp.number) : true)
     ) {
       const targetEp = episodes
         .filter((ep) => typeof ep.number === 'number' && ep.airdate)
         .sort((a, b) => (a.season !== b.season ? a.season - b.season : a.number - b.number))
-        .find(
-          (ep) =>
+        .find((ep) => {
+          const matchesOrAfter =
             (ep.season === currentSeason && ep.number >= currentFirstEp) ||
-            ep.season > currentSeason
-        );
+            ep.season > currentSeason;
+          if (!matchesOrAfter) return false;
+          return nextEp ? true : (ep.airdate as string) >= todayIso;
+        });
       if (targetEp && targetEp.airdate) {
         const sameDay = upcomingOnDate(targetEp.airdate).filter((ep) => ep.season === targetEp.season);
         const expr =
