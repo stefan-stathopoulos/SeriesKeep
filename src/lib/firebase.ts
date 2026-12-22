@@ -26,10 +26,18 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  DEFAULT_EXT_DOMAIN,
+  DEFAULT_EXT_ORDER_SORT,
+  DEFAULT_EXT_QUERY_SUFFIX,
+  DEFAULT_NEXT_EPISODE_DOMAIN,
+  DEFAULT_SUBS_DOMAIN,
+  DEFAULT_TVMAZE_DOMAIN,
+  EXT_ORDER_SORT_PATTERN,
   SeriesRecord,
   SubStatus,
   buildNextEpisodeUrl,
   buildSubs4SeriesSearchUrl,
+  sanitizeDomainName,
 } from './keepParser';
 
 const app = initializeApp(firebaseConfig);
@@ -118,12 +126,38 @@ export async function logoutUser(): Promise<void> {
 export interface UserPreferences {
   trailingStar: boolean;
   autoPromoteFourDashes: boolean;
+  extQuerySuffix: string;
+  extOrderSort: string;
+  includeSeasonEpisodeInSearch: boolean;
+  includeSeasonEpisodeInSubs: boolean;
+  includeSeasonEpisodeInExt: boolean;
+  missingFromSeasonStartGlobal: boolean;
+  nextEpisodeDomain: string;
+  tvmazeDomain: string;
+  subsDomain: string;
+  extDomain: string;
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   trailingStar: true,
   autoPromoteFourDashes: true,
+  extQuerySuffix: DEFAULT_EXT_QUERY_SUFFIX,
+  extOrderSort: DEFAULT_EXT_ORDER_SORT,
+  includeSeasonEpisodeInSearch: true,
+  includeSeasonEpisodeInSubs: true,
+  includeSeasonEpisodeInExt: true,
+  missingFromSeasonStartGlobal: false,
+  nextEpisodeDomain: DEFAULT_NEXT_EPISODE_DOMAIN,
+  tvmazeDomain: DEFAULT_TVMAZE_DOMAIN,
+  subsDomain: DEFAULT_SUBS_DOMAIN,
+  extDomain: DEFAULT_EXT_DOMAIN,
 };
+
+function sanitizeExtOrderSort(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_EXT_ORDER_SORT;
+  const cleaned = raw.trim().replace(/^[?&]+|[?&]+$/g, '').slice(0, 60);
+  return EXT_ORDER_SORT_PATTERN.test(cleaned) ? cleaned : DEFAULT_EXT_ORDER_SORT;
+}
 
 function sanitizeSeriesPayload(
   uid: string,
@@ -136,7 +170,7 @@ function sanitizeSeriesPayload(
   const cleanEp = /^[0-9]+([_\-][0-9]+)*$/.test(rawEp) ? rawEp.slice(0, 24) : '1';
   const cleanStatus: SubStatus =
     input.subStatus === 'star' || input.subStatus === 'missing' ? input.subStatus : 'ok';
-  const cleanMissing = Math.min(4, Math.max(0, Math.round(Number(input.missingCount) || 0)));
+  const cleanMissing = Math.min(40, Math.max(0, Math.round(Number(input.missingCount) || 0)));
 
   return {
     ownerId: uid,
@@ -179,6 +213,43 @@ export function subscribeToPreferences(
           trailingStar: typeof d.trailingStar === 'boolean' ? d.trailingStar : true,
           autoPromoteFourDashes:
             typeof d.autoPromoteFourDashes === 'boolean' ? d.autoPromoteFourDashes : true,
+          extQuerySuffix:
+            typeof d.extQuerySuffix === 'string'
+              ? d.extQuerySuffix.trim().slice(0, 40)
+              : DEFAULT_EXT_QUERY_SUFFIX,
+          extOrderSort: sanitizeExtOrderSort(d.extOrderSort),
+          includeSeasonEpisodeInSearch:
+            typeof d.includeSeasonEpisodeInSearch === 'boolean'
+              ? d.includeSeasonEpisodeInSearch
+              : true,
+          includeSeasonEpisodeInSubs:
+            typeof d.includeSeasonEpisodeInSubs === 'boolean'
+              ? d.includeSeasonEpisodeInSubs
+              : true,
+          includeSeasonEpisodeInExt:
+            typeof d.includeSeasonEpisodeInExt === 'boolean'
+              ? d.includeSeasonEpisodeInExt
+              : true,
+          missingFromSeasonStartGlobal:
+            typeof d.missingFromSeasonStartGlobal === 'boolean'
+              ? d.missingFromSeasonStartGlobal
+              : false,
+          nextEpisodeDomain: sanitizeDomainName(
+            d.nextEpisodeDomain as string | undefined,
+            DEFAULT_NEXT_EPISODE_DOMAIN
+          ),
+          tvmazeDomain: sanitizeDomainName(
+            d.tvmazeDomain as string | undefined,
+            DEFAULT_TVMAZE_DOMAIN
+          ),
+          subsDomain: sanitizeDomainName(
+            d.subsDomain as string | undefined,
+            DEFAULT_SUBS_DOMAIN
+          ),
+          extDomain: sanitizeDomainName(
+            d.extDomain as string | undefined,
+            DEFAULT_EXT_DOMAIN
+          ),
         });
       } else {
         onData(DEFAULT_PREFERENCES);
@@ -202,10 +273,30 @@ export async function savePreferences(
   const ref = doc(db, 'users', uid);
   try {
     const snap = await getDoc(ref);
+    const cleanSuffix = (prefs.extQuerySuffix ?? DEFAULT_EXT_QUERY_SUFFIX).trim().slice(0, 40);
+    const cleanOrderSort = sanitizeExtOrderSort(prefs.extOrderSort);
+    const cleanIncludeSE = Boolean(prefs.includeSeasonEpisodeInSearch);
+    const cleanIncludeSubsSE = Boolean(prefs.includeSeasonEpisodeInSubs);
+    const cleanIncludeExtSE = Boolean(prefs.includeSeasonEpisodeInExt);
+    const cleanGlobalStart = Boolean(prefs.missingFromSeasonStartGlobal);
+    const cleanNextDomain = sanitizeDomainName(prefs.nextEpisodeDomain, DEFAULT_NEXT_EPISODE_DOMAIN);
+    const cleanTvmazeDomain = sanitizeDomainName(prefs.tvmazeDomain, DEFAULT_TVMAZE_DOMAIN);
+    const cleanSubsDomain = sanitizeDomainName(prefs.subsDomain, DEFAULT_SUBS_DOMAIN);
+    const cleanExtDomain = sanitizeDomainName(prefs.extDomain, DEFAULT_EXT_DOMAIN);
     if (snap.exists()) {
       await updateDoc(ref, {
         trailingStar: Boolean(prefs.trailingStar),
         autoPromoteFourDashes: Boolean(prefs.autoPromoteFourDashes),
+        extQuerySuffix: cleanSuffix,
+        extOrderSort: cleanOrderSort,
+        includeSeasonEpisodeInSearch: cleanIncludeSE,
+        includeSeasonEpisodeInSubs: cleanIncludeSubsSE,
+        includeSeasonEpisodeInExt: cleanIncludeExtSE,
+        missingFromSeasonStartGlobal: cleanGlobalStart,
+        nextEpisodeDomain: cleanNextDomain,
+        tvmazeDomain: cleanTvmazeDomain,
+        subsDomain: cleanSubsDomain,
+        extDomain: cleanExtDomain,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -213,6 +304,16 @@ export async function savePreferences(
         ownerId: uid,
         trailingStar: Boolean(prefs.trailingStar),
         autoPromoteFourDashes: Boolean(prefs.autoPromoteFourDashes),
+        extQuerySuffix: cleanSuffix,
+        extOrderSort: cleanOrderSort,
+        includeSeasonEpisodeInSearch: cleanIncludeSE,
+        includeSeasonEpisodeInSubs: cleanIncludeSubsSE,
+        includeSeasonEpisodeInExt: cleanIncludeExtSE,
+        missingFromSeasonStartGlobal: cleanGlobalStart,
+        nextEpisodeDomain: cleanNextDomain,
+        tvmazeDomain: cleanTvmazeDomain,
+        subsDomain: cleanSubsDomain,
+        extDomain: cleanExtDomain,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

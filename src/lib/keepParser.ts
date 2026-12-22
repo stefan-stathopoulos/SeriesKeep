@@ -71,13 +71,41 @@ export function formatIsoToDayMonth(isoDate: string): string {
   return `${dd}/${mm}`;
 }
 
-export function buildNextEpisodeUrl(title: string): string {
+export const DEFAULT_NEXT_EPISODE_DOMAIN = 'next-episode.net';
+export const DEFAULT_TVMAZE_DOMAIN = 'www.tvmaze.com';
+export const DEFAULT_SUBS_DOMAIN = 'www.subs4series.com';
+export const DEFAULT_EXT_DOMAIN = 'ext.to';
+
+export const DOMAIN_PATTERN =
+  /^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$/;
+
+export function sanitizeDomainName(raw: string | undefined, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .toLowerCase()
+    .slice(0, 100);
+  if (!cleaned) return fallback;
+  return DOMAIN_PATTERN.test(cleaned) ? cleaned : fallback;
+}
+
+export function displayDomainLabel(domain: string): string {
+  return domain.replace(/^www\./i, '');
+}
+
+export function buildNextEpisodeUrl(
+  title: string,
+  domain: string = DEFAULT_NEXT_EPISODE_DOMAIN
+): string {
+  const host = sanitizeDomainName(domain, DEFAULT_NEXT_EPISODE_DOMAIN);
   const slug = title
     .toLowerCase()
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return slug ? `https://next-episode.net/${slug}` : 'https://next-episode.net/';
+  return slug ? `https://${host}/${slug}` : `https://${host}/`;
 }
 
 export function sanitizeTvmazeSearchTitle(title: string): string {
@@ -90,18 +118,77 @@ export function sanitizeTvmazeSearchTitle(title: string): string {
   return cleaned || title.trim();
 }
 
-export function buildTvmazeSearchUrl(title: string): string {
-  return `https://www.tvmaze.com/search?q=${encodeURIComponent(sanitizeTvmazeSearchTitle(title))}`;
+export function buildTvmazeSearchUrl(
+  title: string,
+  domain: string = DEFAULT_TVMAZE_DOMAIN
+): string {
+  const host = sanitizeDomainName(domain, DEFAULT_TVMAZE_DOMAIN);
+  return `https://${host}/search?q=${encodeURIComponent(sanitizeTvmazeSearchTitle(title))}`;
 }
 
-export function buildSubs4SeriesSearchUrl(title: string): string {
-  return `https://www.subs4series.com/search_report.php?search=${encodeURIComponent(title.trim())}&searchType=1`;
+export function formatSeasonEpisodeSearchTag(
+  season?: number,
+  episodeExpr?: string,
+  lowercase = false
+): string {
+  if (!season || !Number.isFinite(season) || season < 1 || !episodeExpr) return '';
+  const firstEpMatch = String(episodeExpr).match(/(\d+)/);
+  if (!firstEpMatch) return '';
+  const s = String(Math.min(99, Math.max(1, Math.round(season)))).padStart(2, '0');
+  const e = String(parseInt(firstEpMatch[1], 10)).padStart(2, '0');
+  return lowercase ? `s${s}e${e}` : `S${s}E${e}`;
 }
 
-export function buildExtToSearchUrl(title: string): string {
+export function buildSubs4SeriesSearchUrl(
+  title: string,
+  season?: number,
+  episodeExpr?: string,
+  includeSeasonEpisode = false,
+  domain: string = DEFAULT_SUBS_DOMAIN
+): string {
+  const host = sanitizeDomainName(domain, DEFAULT_SUBS_DOMAIN);
+  const base = includeSeasonEpisode ? sanitizeTvmazeSearchTitle(title) : title.trim();
+  const tag = includeSeasonEpisode
+    ? formatSeasonEpisodeSearchTag(season, episodeExpr, true)
+    : '';
+  const query = tag ? `${base} ${tag}` : base;
+  return `https://${host}/search_report.php?search=${encodeURIComponent(query)}&searchType=1`;
+}
+
+export const DEFAULT_EXT_QUERY_SUFFIX = '720p';
+export const DEFAULT_EXT_ORDER_SORT = 'order=age&sort=desc';
+export const EXT_ORDER_SORT_PATTERN =
+  /^(|[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+(&[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+)*)$/;
+
+export function buildExtToSearchUrl(
+  title: string,
+  querySuffix: string = DEFAULT_EXT_QUERY_SUFFIX,
+  orderSort: string = DEFAULT_EXT_ORDER_SORT,
+  season?: number,
+  episodeExpr?: string,
+  includeSeasonEpisode = false,
+  domain: string = DEFAULT_EXT_DOMAIN
+): string {
+  const host = sanitizeDomainName(domain, DEFAULT_EXT_DOMAIN);
   const cleanTitle = sanitizeTvmazeSearchTitle(title);
-  const query = /\b720p\b/i.test(cleanTitle) ? cleanTitle : `${cleanTitle} 720p`;
-  return `https://ext.to/search/?q=${encodeURIComponent(query)}&order=age&sort=desc`;
+  const parts: string[] = [cleanTitle];
+  const suffix = querySuffix.trim().slice(0, 40);
+  if (suffix) {
+    const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const alreadyIncluded = new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, 'i').test(cleanTitle);
+    if (!alreadyIncluded) {
+      parts.push(suffix);
+    }
+  }
+  const tag = includeSeasonEpisode ? formatSeasonEpisodeSearchTag(season, episodeExpr, true) : '';
+  if (tag && !new RegExp(`\\b${tag}\\b`, 'i').test(cleanTitle)) {
+    parts.push(tag);
+  }
+  const query = parts.join(' ');
+  const cleanOrderSort = orderSort.trim().replace(/^[?&]+|[?&]+$/g, '').slice(0, 60);
+  const params =
+    cleanOrderSort && EXT_ORDER_SORT_PATTERN.test(cleanOrderSort) ? `&${cleanOrderSort}` : '';
+  return `https://${host}/search/?q=${encodeURIComponent(query)}${params}`;
 }
 
 /**
@@ -165,7 +252,7 @@ export function parseKeepLine(rawLine: string, autoPromoteFourDashes = true, ref
       promotedFromFourDashes = true;
     } else {
       subStatus = 'missing';
-      missingCount = Math.min(4, dashes);
+      missingCount = Math.min(40, dashes);
     }
   } else if (hasTrailingStar) {
     subStatus = 'star';
@@ -233,7 +320,7 @@ export function formatEntryToKeepLine(
   }
 
   if (entry.subStatus === 'missing' && entry.missingCount > 0) {
-    const dashes = '-'.repeat(Math.min(4, Math.max(1, entry.missingCount)));
+    const dashes = '-'.repeat(Math.min(40, Math.max(1, entry.missingCount)));
     return `${datePart} ${dashes} ${entry.title} ${epPart}`;
   }
 
@@ -339,15 +426,17 @@ export function countEpisodesInExpr(episodeExpr: string): number {
 export function applyMissingSubIncrement(
   entry: Pick<SeriesRecord, 'subStatus' | 'missingCount' | 'fromSeasonStart' | 'episodeExpr'>,
   autoPromoteFourDashes = true,
-  increment = 1
+  increment = 1,
+  globalFromSeasonStart = false
 ): { subStatus: SubStatus; missingCount: number; fromSeasonStart: boolean; promotedToStar: boolean } {
   if (entry.subStatus === 'star') {
     return { subStatus: 'star', missingCount: 4, fromSeasonStart: true, promotedToStar: false };
   }
 
-  const nextCount = Math.min(4, entry.missingCount + Math.max(1, increment));
+  const nextCount = Math.min(40, entry.missingCount + Math.max(1, increment));
   const firstEp = parseInt(entry.episodeExpr.split(/[_\-]/)[0] || '1', 10);
-  const startsEarly = entry.fromSeasonStart || (firstEp <= 4 && nextCount >= firstEp);
+  const startsEarly =
+    globalFromSeasonStart || entry.fromSeasonStart || (firstEp <= 4 && nextCount >= firstEp);
 
   if (nextCount >= 4 && (startsEarly || autoPromoteFourDashes)) {
     return {

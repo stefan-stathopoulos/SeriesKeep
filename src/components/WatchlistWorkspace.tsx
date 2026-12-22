@@ -26,8 +26,10 @@ import {
   buildSubs4SeriesSearchUrl,
   buildTvmazeSearchUrl,
   countEpisodesInExpr,
+  displayDomainLabel,
   exportSeriesToKeepText,
   formatIsoToDayMonth,
+  formatSeasonEpisodeSearchTag,
   getNextEpisodeExpr,
   getRecentEpisodeDate,
   isSeriesEndedOrCanceled,
@@ -66,13 +68,23 @@ type FilterKey =
   | 'valid_ext'
   | 'missing_ext';
 
-function hasValidNextEpisodeLink(rawUrl?: string): boolean {
+function hostMatches(hostname: string, defaults: string[], customDomain?: string): boolean {
+  const bare = hostname.replace(/^www\./i, '').toLowerCase();
+  if (defaults.includes(bare)) return true;
+  if (customDomain) {
+    const customBare = customDomain.replace(/^www\./i, '').toLowerCase();
+    if (customBare && bare === customBare) return true;
+  }
+  return false;
+}
+
+function hasValidNextEpisodeLink(rawUrl?: string, customDomain?: string): boolean {
   if (!rawUrl) return false;
   try {
     const u = new URL(rawUrl.trim());
     return (
       (u.protocol === 'https:' || u.protocol === 'http:') &&
-      (u.hostname === 'next-episode.net' || u.hostname === 'www.next-episode.net') &&
+      hostMatches(u.hostname, ['next-episode.net'], customDomain) &&
       u.pathname.length > 1 &&
       !u.pathname.startsWith('/search')
     );
@@ -81,13 +93,13 @@ function hasValidNextEpisodeLink(rawUrl?: string): boolean {
   }
 }
 
-function hasValidTvmazeLink(rawUrl?: string): boolean {
+function hasValidTvmazeLink(rawUrl?: string, customDomain?: string): boolean {
   if (!rawUrl) return false;
   try {
     const u = new URL(rawUrl.trim());
     return (
       (u.protocol === 'https:' || u.protocol === 'http:') &&
-      (u.hostname === 'tvmaze.com' || u.hostname === 'www.tvmaze.com') &&
+      hostMatches(u.hostname, ['tvmaze.com'], customDomain) &&
       /^\/shows\/\d+/i.test(u.pathname)
     );
   } catch {
@@ -95,13 +107,13 @@ function hasValidTvmazeLink(rawUrl?: string): boolean {
   }
 }
 
-function hasValidSubs4SeriesLink(rawUrl?: string): boolean {
+function hasValidSubs4SeriesLink(rawUrl?: string, customDomain?: string): boolean {
   if (!rawUrl) return false;
   try {
     const u = new URL(rawUrl.trim());
     if (
       (u.protocol !== 'https:' && u.protocol !== 'http:') ||
-      (u.hostname !== 'subs4series.com' && u.hostname !== 'www.subs4series.com')
+      !hostMatches(u.hostname, ['subs4series.com'], customDomain)
     ) {
       return false;
     }
@@ -115,14 +127,13 @@ function hasValidSubs4SeriesLink(rawUrl?: string): boolean {
   }
 }
 
-function hasValidExtLink(rawUrl?: string): boolean {
+function hasValidExtLink(rawUrl?: string, customDomain?: string): boolean {
   if (!rawUrl) return false;
   try {
     const u = new URL(rawUrl.trim());
-    const host = u.hostname.replace(/^www\./, '').toLowerCase();
     if (
       (u.protocol !== 'https:' && u.protocol !== 'http:') ||
-      (host !== 'ext.to' && host !== 'ext2.to' && host !== 'extto.com')
+      !hostMatches(u.hostname, ['ext.to', 'ext2.to', 'extto.com'], customDomain)
     ) {
       return false;
     }
@@ -207,6 +218,42 @@ interface LiveCheckResult {
   checkedAt: string;
 }
 
+function formatCompactCheckNote(note: string): string {
+  if (!note) return '';
+  const parts = note
+    .split(/\s*·\s*/)
+    .map((raw) => {
+      const part = raw.trim();
+      if (!part) return '';
+      if (/\bvia tvmaze\b/i.test(part) || /no upcoming air date set yet/i.test(part)) {
+        return '';
+      }
+      if (
+        /subs?4series.*(requires browser verification|could not reach|blocked|unavailable|error)/i.test(
+          part
+        )
+      ) {
+        return 'Subs4series error';
+      }
+      if (
+        /next-episode.*(blocked|unavailable|could not reach|error)|direct lookup blocked or unavailable|slug guess/i.test(
+          part
+        )
+      ) {
+        return 'Next-episode error';
+      }
+      if (/tvmaze.*(failed|blocked|unavailable|could not reach|error)/i.test(part)) {
+        return 'TVmaze error';
+      }
+      if (/ext\.to.*(failed|blocked|unavailable|could not reach|error)/i.test(part)) {
+        return 'Ext.to error';
+      }
+      return part;
+    })
+    .filter(Boolean);
+  return Array.from(new Set(parts)).join(' · ');
+}
+
 type SuggestSite = 'next_episode' | 'tvmaze' | 'subs4series' | 'ext';
 
 interface SuggestDraft {
@@ -231,7 +278,7 @@ const SITE_SUGGEST_CONFIG: Record<
     placeholder: string;
     invalidMsg: string;
     emptyMsg: string;
-    validate: (rawUrl?: string) => boolean;
+    validate: (rawUrl?: string, customDomain?: string) => boolean;
     buildSearchUrl: (title: string) => string;
   }
 > = {
@@ -356,27 +403,39 @@ export function WatchlistWorkspace({
         } else if (statusFilter === 'ok' || statusFilter === 'missing' || statusFilter === 'star') {
           if (item.subStatus !== statusFilter) return false;
         } else if (statusFilter === 'valid_next_episode') {
-          if (!hasValidNextEpisodeLink(item.nextEpisodeUrl)) return false;
+          if (!hasValidNextEpisodeLink(item.nextEpisodeUrl, preferences.nextEpisodeDomain)) return false;
         } else if (statusFilter === 'missing_next_episode') {
-          if (hasValidNextEpisodeLink(item.nextEpisodeUrl)) return false;
+          if (hasValidNextEpisodeLink(item.nextEpisodeUrl, preferences.nextEpisodeDomain)) return false;
         } else if (statusFilter === 'valid_tvmaze') {
-          if (!hasValidTvmazeLink(resolvedTvmaze)) return false;
+          if (!hasValidTvmazeLink(resolvedTvmaze, preferences.tvmazeDomain)) return false;
         } else if (statusFilter === 'missing_tvmaze') {
-          if (hasValidTvmazeLink(resolvedTvmaze)) return false;
+          if (hasValidTvmazeLink(resolvedTvmaze, preferences.tvmazeDomain)) return false;
         } else if (statusFilter === 'valid_subs4series') {
-          if (!hasValidSubs4SeriesLink(item.subsUrl)) return false;
+          if (!hasValidSubs4SeriesLink(item.subsUrl, preferences.subsDomain)) return false;
         } else if (statusFilter === 'missing_subs4series') {
-          if (hasValidSubs4SeriesLink(item.subsUrl)) return false;
+          if (hasValidSubs4SeriesLink(item.subsUrl, preferences.subsDomain)) return false;
         } else if (statusFilter === 'valid_ext') {
-          if (!hasValidExtLink(item.extUrl)) return false;
+          if (!hasValidExtLink(item.extUrl, preferences.extDomain)) return false;
         } else if (statusFilter === 'missing_ext') {
-          if (hasValidExtLink(item.extUrl)) return false;
+          if (hasValidExtLink(item.extUrl, preferences.extDomain)) return false;
         }
       }
       if (q && !item.title.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [sortedSeries, searchQuery, statusFilter, liveResults, activeSuggestSite, suggestTargetIds, todayIso]);
+  }, [
+    sortedSeries,
+    searchQuery,
+    statusFilter,
+    liveResults,
+    activeSuggestSite,
+    suggestTargetIds,
+    todayIso,
+    preferences.nextEpisodeDomain,
+    preferences.tvmazeDomain,
+    preferences.subsDomain,
+    preferences.extDomain,
+  ]);
 
   const activeFilteredSeries = useMemo(
     () => filteredSeries.filter((item) => !isSeriesEndedOrCanceled(item)),
@@ -422,11 +481,11 @@ export function WatchlistWorkspace({
       if (isSeriesEndedOrCanceled(item)) ended += 1;
       else if (isSeriesUpcoming(item, todayIso)) upcoming += 1;
 
-      if (hasValidNextEpisodeLink(item.nextEpisodeUrl)) validNextEpisode += 1;
+      if (hasValidNextEpisodeLink(item.nextEpisodeUrl, preferences.nextEpisodeDomain)) validNextEpisode += 1;
       const resolvedTvmaze = item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl;
-      if (hasValidTvmazeLink(resolvedTvmaze)) validTvmaze += 1;
-      if (hasValidSubs4SeriesLink(item.subsUrl)) validSubs4Series += 1;
-      if (hasValidExtLink(item.extUrl)) validExt += 1;
+      if (hasValidTvmazeLink(resolvedTvmaze, preferences.tvmazeDomain)) validTvmaze += 1;
+      if (hasValidSubs4SeriesLink(item.subsUrl, preferences.subsDomain)) validSubs4Series += 1;
+      if (hasValidExtLink(item.extUrl, preferences.extDomain)) validExt += 1;
     }
 
     return {
@@ -446,7 +505,22 @@ export function WatchlistWorkspace({
       validExt,
       missingExt: series.length - validExt,
     };
-  }, [series, liveResults, todayIso]);
+  }, [
+    series,
+    liveResults,
+    todayIso,
+    preferences.nextEpisodeDomain,
+    preferences.tvmazeDomain,
+    preferences.subsDomain,
+    preferences.extDomain,
+  ]);
+
+  const domainBySite: Record<SuggestSite, string> = {
+    next_episode: preferences.nextEpisodeDomain,
+    tvmaze: preferences.tvmazeDomain,
+    subs4series: preferences.subsDomain,
+    ext: preferences.extDomain,
+  };
 
   const missingCountBySite: Record<SuggestSite, number> = {
     next_episode: counts.missingNextEpisode,
@@ -594,7 +668,7 @@ export function WatchlistWorkspace({
         site === 'tvmaze'
           ? item.tvmazeUrl || liveResults[item.id]?.nextEpisode.tvmazeUrl
           : item[cfg.field];
-      return !cfg.validate(currentUrl);
+      return !cfg.validate(currentUrl, domainBySite[site]);
     });
     if (targets.length === 0) {
       showToast(`All series already have valid ${cfg.label} links.`);
@@ -617,11 +691,27 @@ export function WatchlistWorkspace({
 
       const chunkSize = 50;
       for (let i = 0; i < targets.length; i += chunkSize) {
-        const chunk = targets.slice(i, i + chunkSize).map((t) => ({ id: t.id, title: t.title }));
+        const chunk = targets.slice(i, i + chunkSize).map((t) => ({
+          id: t.id,
+          title: t.title,
+        }));
         const res = await fetch('/api/site-suggest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ site, items: chunk }),
+          body: JSON.stringify({
+            site,
+            items: chunk,
+            nextEpisodeDomain: preferences.nextEpisodeDomain,
+            tvmazeDomain: preferences.tvmazeDomain,
+            subsDomain: preferences.subsDomain,
+            extDomain: preferences.extDomain,
+            ...(site === 'ext'
+              ? {
+                  extQuerySuffix: preferences.extQuerySuffix,
+                  extOrderSort: preferences.extOrderSort,
+                }
+              : {}),
+          }),
         });
         if (!res.ok) {
           throw new Error(`Could not fetch ${cfg.label} suggestions.`);
@@ -648,7 +738,9 @@ export function WatchlistWorkspace({
         }
       }
 
-      const foundCount = Object.values(drafts).filter((d) => cfg.validate(d.url)).length;
+      const foundCount = Object.values(drafts).filter((d) =>
+        cfg.validate(d.url, domainBySite[site])
+      ).length;
       setSuggestTargetIds(targets.map((t) => t.id));
       setSuggestDrafts(drafts);
       setStatusFilter(cfg.filterKey);
@@ -681,7 +773,7 @@ export function WatchlistWorkspace({
           continue;
         }
         const trimmedUrl = draft.url.trim().slice(0, 300);
-        if (!cfg.validate(trimmedUrl)) {
+        if (!cfg.validate(trimmedUrl, domainBySite[site])) {
           invalidChecked += 1;
           continue;
         }
@@ -707,7 +799,12 @@ export function WatchlistWorkspace({
 
   const handleMissingSub = async (item: SeriesRecord) => {
     const epCount = countEpisodesInExpr(item.episodeExpr);
-    const next = applyMissingSubIncrement(item, preferences.autoPromoteFourDashes, epCount);
+    const next = applyMissingSubIncrement(
+      item,
+      preferences.autoPromoteFourDashes,
+      epCount,
+      preferences.missingFromSeasonStartGlobal
+    );
     await updateSeriesEntry(user.uid, item.id, item, {
       subStatus: next.subStatus,
       missingCount: next.missingCount,
@@ -929,7 +1026,7 @@ export function WatchlistWorkspace({
                 status: '',
                 meta: '',
               };
-              const isValidDraft = cfg.validate(draft.url);
+              const isValidDraft = cfg.validate(draft.url, domainBySite[activeSuggestSite]);
               const canOpen = /^https?:\/\//i.test(draft.url.trim());
               const matchSummary = [draft.showName, draft.premieredYear, draft.status]
                 .filter(Boolean)
@@ -978,7 +1075,29 @@ export function WatchlistWorkspace({
                       <span className="text-slate-500">{cfg.emptyMsg}</span>
                     )}
                     <a
-                      href={cfg.buildSearchUrl(item.title)}
+                      href={
+                        activeSuggestSite === 'ext'
+                          ? buildExtToSearchUrl(
+                              item.title,
+                              preferences.extQuerySuffix,
+                              preferences.extOrderSort,
+                              undefined,
+                              undefined,
+                              false,
+                              preferences.extDomain
+                            )
+                          : activeSuggestSite === 'subs4series'
+                          ? buildSubs4SeriesSearchUrl(
+                              item.title,
+                              undefined,
+                              undefined,
+                              false,
+                              preferences.subsDomain
+                            )
+                          : activeSuggestSite === 'tvmaze'
+                          ? buildTvmazeSearchUrl(item.title, preferences.tvmazeDomain)
+                          : buildNextEpisodeUrl(item.title, preferences.nextEpisodeDomain)
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-blue-700 hover:underline whitespace-nowrap shrink-0"
@@ -991,67 +1110,155 @@ export function WatchlistWorkspace({
             })()
           ) : (
             <>
-              <div className="space-y-1 text-xs">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="space-y-0.5 text-[11px] leading-tight">
+                <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
                   <a
-                    href={item.nextEpisodeUrl || buildNextEpisodeUrl(item.title)}
+                    href={
+                      item.nextEpisodeUrl ||
+                      buildNextEpisodeUrl(item.title, preferences.nextEpisodeDomain)
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-blue-700 hover:underline whitespace-nowrap"
+                    className="text-blue-700 hover:underline whitespace-nowrap"
                   >
-                    <span>next-episode.net</span>
-                    <ExternalLink className="w-3 h-3" />
+                    {displayDomainLabel(preferences.nextEpisodeDomain)}
                   </a>
                   <span className="text-slate-300" aria-hidden="true">
                     ·
                   </span>
                   <a
-                    href={item.subsUrl || buildSubs4SeriesSearchUrl(item.title)}
+                    href={
+                      item.subsUrl ||
+                      buildSubs4SeriesSearchUrl(
+                        item.title,
+                        undefined,
+                        undefined,
+                        false,
+                        preferences.subsDomain
+                      )
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-blue-700 hover:underline whitespace-nowrap"
+                    className="text-blue-700 hover:underline whitespace-nowrap"
                   >
-                    <span>subs4series.com</span>
-                    <ExternalLink className="w-3 h-3" />
+                    {displayDomainLabel(preferences.subsDomain)}
                   </a>
+                  {preferences.includeSeasonEpisodeInSubs && (() => {
+                    const epTag = formatSeasonEpisodeSearchTag(
+                      item.season,
+                      item.episodeExpr,
+                      true
+                    );
+                    if (!epTag) return null;
+                    return (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <a
+                          href={buildSubs4SeriesSearchUrl(
+                            item.title,
+                            item.season,
+                            item.episodeExpr,
+                            true,
+                            preferences.subsDomain
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Search ${displayDomainLabel(preferences.subsDomain)} for ${item.title} ${epTag}`}
+                          className="font-mono text-[11px] text-blue-700 hover:underline whitespace-nowrap"
+                        >
+                          {epTag}
+                        </a>
+                      </>
+                    );
+                  })()}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
                   <a
                     href={
                       item.tvmazeUrl ||
                       live?.nextEpisode.tvmazeUrl ||
-                      buildTvmazeSearchUrl(item.title)
+                      buildTvmazeSearchUrl(item.title, preferences.tvmazeDomain)
                     }
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                    className="text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
                   >
-                    <span>
-                      {item.tvmazeUrl || live?.nextEpisode.tvmazeUrl
-                        ? 'TVmaze'
-                        : 'TVmaze (search)'}
-                    </span>
-                    <ExternalLink className="w-3 h-3" />
+                    {item.tvmazeUrl || live?.nextEpisode.tvmazeUrl
+                      ? displayDomainLabel(preferences.tvmazeDomain)
+                      : `${displayDomainLabel(preferences.tvmazeDomain)} (search)`}
                   </a>
                   <span className="text-slate-300" aria-hidden="true">
                     ·
                   </span>
                   <a
-                    href={item.extUrl || buildExtToSearchUrl(item.title)}
+                    href={
+                      item.extUrl ||
+                      buildExtToSearchUrl(
+                        item.title,
+                        preferences.extQuerySuffix,
+                        preferences.extOrderSort,
+                        undefined,
+                        undefined,
+                        false,
+                        preferences.extDomain
+                      )
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                    className="text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
                   >
-                    <span>{item.extUrl ? 'ext.to' : 'ext.to (search)'}</span>
-                    <ExternalLink className="w-3 h-3" />
+                    {item.extUrl
+                      ? displayDomainLabel(preferences.extDomain)
+                      : `${displayDomainLabel(preferences.extDomain)} (search)`}
                   </a>
+                  {preferences.includeSeasonEpisodeInExt && (() => {
+                    const epTag = formatSeasonEpisodeSearchTag(
+                      item.season,
+                      item.episodeExpr,
+                      true
+                    );
+                    if (!epTag) return null;
+                    return (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <a
+                          href={buildExtToSearchUrl(
+                            item.title,
+                            preferences.extQuerySuffix,
+                            preferences.extOrderSort,
+                            item.season,
+                            item.episodeExpr,
+                            true,
+                            preferences.extDomain
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Search ${displayDomainLabel(preferences.extDomain)} for ${item.title} ${epTag}`}
+                          className="font-mono text-[11px] text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                        >
+                          {epTag}
+                        </a>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
-              {item.lastCheckNote && (
-                <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
-                  {item.lastCheckNote}
-                </p>
-              )}
+              {(() => {
+                const compactNote = formatCompactCheckNote(item.lastCheckNote);
+                if (!compactNote) return null;
+                return (
+                  <p
+                    className="text-[10px] leading-tight text-slate-500 mt-0.5 truncate"
+                    title={compactNote}
+                  >
+                    {compactNote}
+                  </p>
+                );
+              })()}
               {live?.subtitles.matchedReleases &&
                 live.subtitles.matchedReleases.length > 0 && (
                   <div className="mt-1.5 space-y-0.5">
@@ -1245,28 +1452,28 @@ export function WatchlistWorkspace({
                 {
                   validKey: 'valid_next_episode' as FilterKey,
                   missingKey: 'missing_next_episode' as FilterKey,
-                  label: 'next-episode.net',
+                  label: displayDomainLabel(preferences.nextEpisodeDomain),
                   validCount: counts.validNextEpisode,
                   missingCount: counts.missingNextEpisode,
                 },
                 {
                   validKey: 'valid_tvmaze' as FilterKey,
                   missingKey: 'missing_tvmaze' as FilterKey,
-                  label: 'TVmaze',
+                  label: displayDomainLabel(preferences.tvmazeDomain),
                   validCount: counts.validTvmaze,
                   missingCount: counts.missingTvmaze,
                 },
                 {
                   validKey: 'valid_subs4series' as FilterKey,
                   missingKey: 'missing_subs4series' as FilterKey,
-                  label: 'subs4series.com',
+                  label: displayDomainLabel(preferences.subsDomain),
                   validCount: counts.validSubs4Series,
                   missingCount: counts.missingSubs4Series,
                 },
                 {
                   validKey: 'valid_ext' as FilterKey,
                   missingKey: 'missing_ext' as FilterKey,
-                  label: 'ext.to',
+                  label: displayDomainLabel(preferences.extDomain),
                   validCount: counts.validExt,
                   missingCount: counts.missingExt,
                 },

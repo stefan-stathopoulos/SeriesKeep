@@ -19,6 +19,57 @@
           "type": "boolean",
           "description": "Automatically promote 4 missing episodes (----) to *."
         },
+        "extQuerySuffix": {
+          "type": "string",
+          "description": "Optional text appended to ext.to search queries (e.g., 720p). Empty string omits it.",
+          "maxLength": 40
+        },
+        "extOrderSort": {
+          "type": "string",
+          "description": "Optional order and sort query parameters for ext.to search URLs (e.g., order=age&sort=desc).",
+          "maxLength": 60,
+          "pattern": "^(|[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+(&[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+)*)$"
+        },
+        "includeSeasonEpisodeInSearch": {
+          "type": "boolean",
+          "description": "Legacy combined flag for including season and episode in search links."
+        },
+        "includeSeasonEpisodeInSubs": {
+          "type": "boolean",
+          "description": "Show a second subs4series link that includes season and episode (e.g., s06e04)."
+        },
+        "includeSeasonEpisodeInExt": {
+          "type": "boolean",
+          "description": "Show a second ext.to search link that includes season and episode (e.g., s06e04)."
+        },
+        "missingFromSeasonStartGlobal": {
+          "type": "boolean",
+          "description": "Global rule treating missing subtitles as starting from season start (promotes ---- to * after 4 episodes)."
+        },
+        "nextEpisodeDomain": {
+          "type": "string",
+          "description": "Configured domain name for next-episode.net.",
+          "maxLength": 100,
+          "pattern": "^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$"
+        },
+        "tvmazeDomain": {
+          "type": "string",
+          "description": "Configured domain name for TVmaze.",
+          "maxLength": 100,
+          "pattern": "^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$"
+        },
+        "subsDomain": {
+          "type": "string",
+          "description": "Configured domain name for subs4series.",
+          "maxLength": 100,
+          "pattern": "^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$"
+        },
+        "extDomain": {
+          "type": "string",
+          "description": "Configured domain name for ext.to.",
+          "maxLength": 100,
+          "pattern": "^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -73,7 +124,7 @@
         },
         "missingCount": {
           "type": "integer",
-          "description": "Consecutive episodes without Greek subtitles (0-4)."
+          "description": "Consecutive episodes without Greek subtitles (0-40)."
         },
         "fromSeasonStart": {
           "type": "boolean",

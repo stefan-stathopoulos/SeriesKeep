@@ -26,14 +26,48 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidDomainField(data, key) {
+      return !(key in data) || (
+        data[key] is string
+        && data[key].size() <= 100
+        && data[key].matches('^(|[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)$')
+      );
+    }
+
     function isValidUserPreferences(data, userId) {
       return data.keys().hasAll(['ownerId', 'trailingStar', 'autoPromoteFourDashes', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trailingStar', 'autoPromoteFourDashes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'trailingStar',
+          'autoPromoteFourDashes',
+          'extQuerySuffix',
+          'extOrderSort',
+          'includeSeasonEpisodeInSearch',
+          'includeSeasonEpisodeInSubs',
+          'includeSeasonEpisodeInExt',
+          'missingFromSeasonStartGlobal',
+          'nextEpisodeDomain',
+          'tvmazeDomain',
+          'subsDomain',
+          'extDomain',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.ownerId is string
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.trailingStar is bool
         && data.autoPromoteFourDashes is bool
+        && (!('extQuerySuffix' in data) || (data.extQuerySuffix is string && data.extQuerySuffix.size() <= 40))
+        && (!('extOrderSort' in data) || (data.extOrderSort is string && data.extOrderSort.size() <= 60 && data.extOrderSort.matches('^(|[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+(&[a-zA-Z0-9_]+=[a-zA-Z0-9_-]+)*)$')))
+        && (!('includeSeasonEpisodeInSearch' in data) || data.includeSeasonEpisodeInSearch is bool)
+        && (!('includeSeasonEpisodeInSubs' in data) || data.includeSeasonEpisodeInSubs is bool)
+        && (!('includeSeasonEpisodeInExt' in data) || data.includeSeasonEpisodeInExt is bool)
+        && (!('missingFromSeasonStartGlobal' in data) || data.missingFromSeasonStartGlobal is bool)
+        && isValidDomainField(data, 'nextEpisodeDomain')
+        && isValidDomainField(data, 'tvmazeDomain')
+        && isValidDomainField(data, 'subsDomain')
+        && isValidDomainField(data, 'extDomain')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -95,7 +129,7 @@ service cloud.firestore {
         && data.subStatus in ['ok', 'missing', 'star']
         && data.missingCount is int
         && data.missingCount >= 0
-        && data.missingCount <= 4
+        && data.missingCount <= 40
         && data.fromSeasonStart is bool
         && data.nextEpisodeUrl is string
         && data.nextEpisodeUrl.size() <= 300
@@ -127,7 +161,21 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trailingStar', 'autoPromoteFourDashes', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trailingStar',
+          'autoPromoteFourDashes',
+          'extQuerySuffix',
+          'extOrderSort',
+          'includeSeasonEpisodeInSearch',
+          'includeSeasonEpisodeInSubs',
+          'includeSeasonEpisodeInExt',
+          'missingFromSeasonStartGlobal',
+          'nextEpisodeDomain',
+          'tvmazeDomain',
+          'subsDomain',
+          'extDomain',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 
       match /series/{seriesId} {

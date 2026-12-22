@@ -29,6 +29,7 @@ export function SeriesModal({
   const [episodeExpr, setEpisodeExpr] = useState('1');
   const [subStatus, setSubStatus] = useState<SubStatus>('ok');
   const [missingCount, setMissingCount] = useState(0);
+  const [dashesText, setDashesText] = useState('');
   const [fromSeasonStart, setFromSeasonStart] = useState(false);
   const [nextEpisodeUrl, setNextEpisodeUrl] = useState('');
   const [tvmazeUrl, setTvmazeUrl] = useState('');
@@ -48,6 +49,11 @@ export function SeriesModal({
       setEpisodeExpr(editing.episodeExpr);
       setSubStatus(editing.subStatus);
       setMissingCount(editing.missingCount);
+      setDashesText(
+        editing.subStatus === 'missing'
+          ? '-'.repeat(Math.min(40, Math.max(1, editing.missingCount || 1)))
+          : ''
+      );
       setFromSeasonStart(editing.fromSeasonStart);
       setNextEpisodeUrl(editing.nextEpisodeUrl || '');
       setTvmazeUrl(editing.tvmazeUrl || '');
@@ -62,6 +68,7 @@ export function SeriesModal({
       setEpisodeExpr('1');
       setSubStatus('ok');
       setMissingCount(0);
+      setDashesText('');
       setFromSeasonStart(false);
       setNextEpisodeUrl('');
       setTvmazeUrl('');
@@ -82,7 +89,10 @@ export function SeriesModal({
       season: Number(season) || 1,
       episodeExpr: episodeExpr.trim() || '1',
       subStatus,
-      missingCount: subStatus === 'missing' ? Math.max(1, missingCount) : 0,
+      missingCount:
+        subStatus === 'missing'
+          ? Math.min(40, Math.max(1, dashesText.length || missingCount))
+          : 0,
     },
     trailingStar
   );
@@ -115,7 +125,12 @@ export function SeriesModal({
         season: Math.min(99, Math.max(1, Number(season) || 1)),
         episodeExpr: cleanEp.slice(0, 24),
         subStatus,
-        missingCount: subStatus === 'star' ? 4 : subStatus === 'missing' ? Math.max(1, missingCount) : 0,
+        missingCount:
+          subStatus === 'star'
+            ? 4
+            : subStatus === 'missing'
+            ? Math.min(40, Math.max(1, dashesText.length || missingCount))
+            : 0,
         fromSeasonStart,
         nextEpisodeUrl: cleanUrl ? cleanUrl.slice(0, 300) : buildNextEpisodeUrl(cleanTitle),
         tvmazeUrl: tvmazeUrl.trim().slice(0, 300),
@@ -141,7 +156,7 @@ export function SeriesModal({
       aria-modal="true"
       aria-labelledby="series-modal-title"
     >
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden max-h-[90vh] flex flex-col">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 id="series-modal-title" className="text-base font-semibold text-slate-900">
             {editing ? 'Edit Series' : 'Add Series'}
@@ -156,7 +171,7 @@ export function SeriesModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto">
           <div>
             <label htmlFor="series-title" className="block text-xs font-medium text-slate-700 mb-1.5">
               Series Name
@@ -173,9 +188,12 @@ export function SeriesModal({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="series-date" className="block text-xs font-medium text-slate-700 mb-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-[1.25fr_0.65fr_0.8fr_1.3fr_1.25fr] gap-3">
+            <div className="min-w-0">
+              <label
+                htmlFor="series-date"
+                className="block text-xs font-medium text-slate-700 mb-1.5 whitespace-nowrap"
+              >
                 Next Air Date
               </label>
               <input
@@ -183,12 +201,15 @@ export function SeriesModal({
                 type="date"
                 value={airDate}
                 onChange={(e) => setAirDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
-            <div>
-              <label htmlFor="series-season" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <div className="min-w-0">
+              <label
+                htmlFor="series-season"
+                className="block text-xs font-medium text-slate-700 mb-1.5 whitespace-nowrap"
+              >
                 Season
               </label>
               <input
@@ -198,12 +219,15 @@ export function SeriesModal({
                 max={99}
                 value={season}
                 onChange={(e) => setSeason(parseInt(e.target.value, 10) || 1)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
-            <div>
-              <label htmlFor="series-ep" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <div className="min-w-0">
+              <label
+                htmlFor="series-ep"
+                className="block text-xs font-medium text-slate-700 mb-1.5 whitespace-nowrap"
+              >
                 Episode(s)
               </label>
               <input
@@ -211,23 +235,24 @@ export function SeriesModal({
                 type="text"
                 value={episodeExpr}
                 onChange={(e) => setEpisodeExpr(e.target.value)}
-                placeholder="12, 5_6, 1-8"
+                placeholder="12, 5_6"
                 maxLength={24}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="series-show-status" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Show Status (optional)
+            <div className="min-w-0">
+              <label
+                htmlFor="series-show-status"
+                className="block text-xs font-medium text-slate-700 mb-1.5 whitespace-nowrap"
+              >
+                Show Status
               </label>
               <select
                 id="series-show-status"
                 value={showStatus}
                 onChange={(e) => setShowStatus(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-2.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
                 <option value="">Auto / Unknown</option>
                 <option value="Running">Running</option>
@@ -237,60 +262,87 @@ export function SeriesModal({
                 <option value="Canceled">Canceled</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="series-last-aired" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Last Aired Episode (optional)
+
+            <div className="min-w-0">
+              <label
+                htmlFor="series-last-aired"
+                className="block text-xs font-medium text-slate-700 mb-1.5 whitespace-nowrap"
+              >
+                Last Aired
               </label>
               <input
                 id="series-last-aired"
                 type="date"
                 value={lastAiredDate}
                 onChange={(e) => setLastAiredDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <span className="block text-xs font-medium text-slate-700">
               Greek Subtitle Status
             </span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setSubStatus('ok');
                   setMissingCount(0);
+                  setDashesText('');
                 }}
-                className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   subStatus === 'ok'
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                Available / Normal
+                Available
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSubStatus('missing');
-                  setMissingCount((prev) => (prev >= 1 && prev <= 3 ? prev : 1));
+
+              <input
+                id="series-dashes"
+                type="text"
+                maxLength={40}
+                value={subStatus === 'missing' ? dashesText : ''}
+                onFocus={() => {
+                  if (subStatus !== 'missing') {
+                    setSubStatus('missing');
+                    if (!dashesText) {
+                      setDashesText('-');
+                      setMissingCount(1);
+                    }
+                  }
                 }}
-                className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                onChange={(e) => {
+                  const cleaned = e.target.value.replace(/[^-]/g, '').slice(0, 40);
+                  setDashesText(cleaned);
+                  if (cleaned.length > 0) {
+                    setSubStatus('missing');
+                    setMissingCount(cleaned.length);
+                  } else {
+                    setSubStatus('ok');
+                    setMissingCount(0);
+                  }
+                }}
+                placeholder="Type dashes (e.g. ---)"
+                aria-label="Missing subtitles dashes"
+                className={`w-44 px-3 py-2 text-xs font-mono tracking-widest bg-white border rounded-lg focus:outline-none focus:ring-2 ${
                   subStatus === 'missing'
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    ? 'border-amber-500 text-amber-800 font-semibold focus:ring-amber-500'
+                    : 'border-slate-300 text-slate-700 focus:ring-blue-600'
                 }`}
-              >
-                Missing (- to ---)
-              </button>
+              />
+
               <button
                 type="button"
                 onClick={() => {
                   setSubStatus('star');
                   setMissingCount(4);
+                  setDashesText('');
                 }}
-                className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   subStatus === 'star'
                     ? 'bg-red-600 text-white border-red-600'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -298,41 +350,15 @@ export function SeriesModal({
               >
                 No Season Subs (*)
               </button>
+
+              <button
+                type="button"
+                onClick={() => setAirDate('')}
+                className="ml-auto px-2 py-2 text-xs text-slate-500 hover:text-slate-800 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
+              >
+                Clear date (--/--)
+              </button>
             </div>
-
-            {subStatus === 'missing' && (
-              <div className="flex items-center justify-between gap-4 pt-1">
-                <label htmlFor="missing-count" className="text-xs text-slate-600">
-                  Missing episodes count (4 auto-converts to *)
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {[1, 2, 3].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setMissingCount(n)}
-                      className={`px-2.5 py-1 text-xs font-mono rounded border ${
-                        missingCount === n
-                          ? 'bg-amber-50 border-amber-500 text-amber-800 font-semibold'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {'-'.repeat(n)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <label className="flex items-center gap-2 text-xs text-slate-600 pt-1 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={fromSeasonStart}
-                onChange={(e) => setFromSeasonStart(e.target.checked)}
-                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-              />
-              Missing subtitles since season start (promotes ---- to * after 4 episodes)
-            </label>
           </div>
 
           <div className="space-y-3">
@@ -410,30 +436,21 @@ export function SeriesModal({
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setAirDate('')}
-              className="text-xs text-slate-500 hover:text-slate-800 underline-offset-2 hover:underline"
+              onClick={onClose}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
             >
-              Clear date (--/--)
+              Cancel
             </button>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
-              >
-                {saving ? 'Saving...' : editing ? 'Save Changes' : 'Add Series'}
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-60 whitespace-nowrap"
+            >
+              {saving ? 'Saving...' : editing ? 'Save Changes' : 'Add Series'}
+            </button>
           </div>
         </form>
       </div>
