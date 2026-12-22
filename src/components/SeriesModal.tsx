@@ -6,6 +6,8 @@ import {
   buildNextEpisodeUrl,
   buildSubs4SeriesSearchUrl,
   formatEntryToKeepLine,
+  formatIsoToDayMonth,
+  shiftIsoDate,
 } from '../lib/keepParser';
 
 interface SeriesModalProps {
@@ -25,6 +27,7 @@ export function SeriesModal({
 }: SeriesModalProps) {
   const [title, setTitle] = useState('');
   const [airDate, setAirDate] = useState('');
+  const [minusOneDay, setMinusOneDay] = useState(false);
   const [season, setSeason] = useState(1);
   const [episodeExpr, setEpisodeExpr] = useState('1');
   const [subStatus, setSubStatus] = useState<SubStatus>('ok');
@@ -45,6 +48,7 @@ export function SeriesModal({
     if (editing) {
       setTitle(editing.title);
       setAirDate(editing.airDate);
+      setMinusOneDay(Boolean(editing.minusOneDay));
       setSeason(editing.season);
       setEpisodeExpr(editing.episodeExpr);
       setSubStatus(editing.subStatus);
@@ -64,6 +68,7 @@ export function SeriesModal({
     } else {
       setTitle('');
       setAirDate(new Date().toISOString().slice(0, 10));
+      setMinusOneDay(false);
       setSeason(1);
       setEpisodeExpr('1');
       setSubStatus('ok');
@@ -85,6 +90,7 @@ export function SeriesModal({
   const previewLine = formatEntryToKeepLine(
     {
       airDate,
+      minusOneDay,
       title: title.trim() || 'Series Name',
       season: Number(season) || 1,
       episodeExpr: episodeExpr.trim() || '1',
@@ -122,6 +128,7 @@ export function SeriesModal({
       await onSave({
         title: cleanTitle.slice(0, 120),
         airDate,
+        minusOneDay,
         season: Math.min(99, Math.max(1, Number(season) || 1)),
         episodeExpr: cleanEp.slice(0, 24),
         subStatus,
@@ -203,6 +210,22 @@ export function SeriesModal({
                 onChange={(e) => setAirDate(e.target.value)}
                 className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
+              <label className="mt-1.5 flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={minusOneDay}
+                  onChange={(e) => setMinusOneDay(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span className="text-[11px] text-slate-600 whitespace-nowrap">
+                  Subtract 1 day
+                  {minusOneDay && airDate ? (
+                    <span className="ml-1 font-mono text-blue-700">
+                      ({formatIsoToDayMonth(shiftIsoDate(airDate, -1))})
+                    </span>
+                  ) : null}
+                </span>
+              </label>
             </div>
 
             <div className="min-w-0">

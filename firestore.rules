@@ -93,6 +93,7 @@ service cloud.firestore {
           'ownerId',
           'title',
           'airDate',
+          'minusOneDay',
           'season',
           'episodeExpr',
           'subStatus',
@@ -118,6 +119,7 @@ service cloud.firestore {
         && data.airDate is string
         && data.airDate.size() <= 10
         && data.airDate.matches('^(|\\d{4}-\\d{2}-\\d{2})$')
+        && (!('minusOneDay' in data) || data.minusOneDay is bool)
         && data.season is int
         && data.season >= 1
         && data.season <= 99
@@ -199,6 +201,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title',
               'airDate',
+              'minusOneDay',
               'season',
               'episodeExpr',
               'subStatus',

@@ -323,13 +323,64 @@ async function lookupTvmaze(
     const upcomingOnDate = (targetDate: string) =>
       episodes.filter((ep) => ep.airdate === targetDate).sort((a, b) => a.number - b.number);
 
+    const currentFirstEp = currentEpisodeExpr
+      ? parseInt(currentEpisodeExpr.split(/[_\-]/)[0] || '', 10)
+      : NaN;
+    const isAheadOf = (
+      sA?: number,
+      eA?: number,
+      sB?: number,
+      eB?: number
+    ): boolean => {
+      if (!sA || !Number.isFinite(eA) || !sB || !Number.isFinite(eB)) return false;
+      if (sA !== sB) return sA > sB;
+      return (eA as number) > (eB as number);
+    };
+
+    // If user already advanced past TVmaze's nextepisode (e.g. checked off S06E05 -> S06E06),
+    // stay on their tracked episode and fetch its scheduled airdate instead of reverting.
+    if (
+      currentSeason &&
+      Number.isFinite(currentFirstEp) &&
+      (!nextEp || isAheadOf(currentSeason, currentFirstEp, nextEp.season, nextEp.number))
+    ) {
+      const targetEp = episodes
+        .filter((ep) => typeof ep.number === 'number' && ep.airdate)
+        .sort((a, b) => (a.season !== b.season ? a.season - b.season : a.number - b.number))
+        .find(
+          (ep) =>
+            (ep.season === currentSeason && ep.number >= currentFirstEp) ||
+            ep.season > currentSeason
+        );
+      if (targetEp && targetEp.airdate) {
+        const sameDay = upcomingOnDate(targetEp.airdate).filter((ep) => ep.season === targetEp.season);
+        const expr =
+          sameDay.length > 1
+            ? sameDay.map((ep) => ep.number).join('_')
+            : String(targetEp.number);
+        return {
+          status: 'found',
+          airDate: targetEp.airdate,
+          lastAiredDate,
+          season: targetEp.season,
+          episodeExpr: expr,
+          episodeTitle: targetEp.name?.slice(0, 100),
+          showStatus: showData.status,
+          showUrl: directUrl,
+          tvmazeUrl: showData.url,
+          source: 'tvmaze',
+          note: '',
+          citations: showData.url ? [{ title: `TVmaze: ${showData.name}`, url: showData.url }] : undefined,
+        };
+      }
+    }
+
     if (nextEp && nextEp.airdate) {
       const sameDay = upcomingOnDate(nextEp.airdate).filter((ep) => ep.season === nextEp.season);
       const expr =
         sameDay.length > 1
           ? sameDay.map((ep) => ep.number).join('_')
           : String(nextEp.number);
-      const extraNote = sameDay.length > 1 ? ` (${sameDay.length} episodes same day)` : '';
       return {
         status: 'found',
         airDate: nextEp.airdate,
@@ -509,7 +560,7 @@ async function lookupNextEpisode(
     airDate: '',
     showUrl: directUrl,
     source: 'none',
-    note: 'TVmaze error',
+    note: geminiFailureNote || 'TVmaze lookup returned no match — open link to verify manually.',
   };
 }
 
@@ -536,7 +587,7 @@ async function lookupSubs4Series(title: string, season = 1, episodeExpr = '1'): 
         status: 'manual_required',
         matchedReleases: [],
         searchUrl,
-        note: 'Subs4series error',
+        note: 'subs4series.com requires browser verification — click link to open search.',
       };
     }
 
@@ -602,7 +653,7 @@ async function lookupSubs4Series(title: string, season = 1, episodeExpr = '1'): 
       status: 'manual_required',
       matchedReleases: [],
       searchUrl,
-      note: 'Subs4series error',
+      note: 'Could not reach subs4series.com automatically — open link to check manually.',
     };
   }
 }

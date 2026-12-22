@@ -30,6 +30,7 @@ import {
   exportSeriesToKeepText,
   formatIsoToDayMonth,
   formatSeasonEpisodeSearchTag,
+  getEffectiveAirDate,
   getNextEpisodeExpr,
   getRecentEpisodeDate,
   isSeriesEndedOrCanceled,
@@ -221,15 +222,15 @@ interface LiveCheckResult {
 function formatCompactCheckNote(note: string): string {
   if (!note) return '';
   const parts = note
-    .split(/\s*·\s*/)
+    .split(/\s*[·•]\s*/)
     .map((raw) => {
       const part = raw.trim();
       if (!part) return '';
-      if (/\bvia tvmaze\b/i.test(part) || /no upcoming air date set yet/i.test(part)) {
+      if (/\b(?:via|by) tvmaze\b/i.test(part) || /no upcoming air date set yet/i.test(part)) {
         return '';
       }
       if (
-        /subs?4series.*(requires browser verification|could not reach|blocked|unavailable|error)/i.test(
+        /subs?4series.*(requires|browser|verification|could not reach|blocked|unavailable|error)/i.test(
           part
         )
       ) {
@@ -242,7 +243,7 @@ function formatCompactCheckNote(note: string): string {
       ) {
         return 'Next-episode error';
       }
-      if (/tvmaze.*(failed|blocked|unavailable|could not reach|error)/i.test(part)) {
+      if (/tvmaze.*(failed|blocked|unavailable|could not reach|no match|error)/i.test(part)) {
         return 'TVmaze error';
       }
       if (/ext\.to.*(failed|blocked|unavailable|could not reach|error)/i.test(part)) {
@@ -252,6 +253,34 @@ function formatCompactCheckNote(note: string): string {
     })
     .filter(Boolean);
   return Array.from(new Set(parts)).join(' · ');
+}
+
+function formatTooltipCheckNote(note: string): string {
+  if (!note) return '';
+  const parts = note
+    .split(/\s*[·•]\s*/)
+    .map((raw) => {
+      const part = raw.trim();
+      if (!part) return '';
+      if (/\b(?:via|by) tvmaze\b/i.test(part) || /no upcoming air date set yet/i.test(part)) {
+        return '';
+      }
+      if (/^subs?4series error$/i.test(part)) {
+        return 'subs4series.com requires browser verification — click link to open search.';
+      }
+      if (/^tvmaze error$/i.test(part)) {
+        return 'TVmaze lookup returned no match — open link to verify manually.';
+      }
+      if (/^next-episode error$/i.test(part)) {
+        return 'Direct lookup blocked or unavailable — open next-episode.net link to verify.';
+      }
+      if (/^ext\.to error$/i.test(part)) {
+        return 'Could not reach ext.to automatically — open link to check manually.';
+      }
+      return part;
+    })
+    .filter(Boolean);
+  return parts.join(' · ');
 }
 
 type SuggestSite = 'next_episode' | 'tvmaze' | 'subs4series' | 'ext';
@@ -382,7 +411,10 @@ export function WatchlistWorkspace({
     }, 3500);
   };
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
 
   const sortedSeries = useMemo(() => sortSeriesList(series, todayIso), [series, todayIso]);
 
@@ -825,9 +857,10 @@ export function WatchlistWorkspace({
 
   const handleAdvanceEpisode = async (item: SeriesRecord) => {
     const nextEp = getNextEpisodeExpr(item.episodeExpr);
+    const effAirDate = getEffectiveAirDate(item);
     const prevAirDate =
-      item.airDate && /^\d{4}-\d{2}-\d{2}$/.test(item.airDate) && item.airDate <= todayIso
-        ? item.airDate
+      effAirDate && /^\d{4}-\d{2}-\d{2}$/.test(effAirDate) && effAirDate <= todayIso
+        ? effAirDate
         : '';
     const nextLastAired =
       prevAirDate && (!item.lastAiredDate || prevAirDate > item.lastAiredDate)
@@ -912,15 +945,17 @@ export function WatchlistWorkspace({
     const epCount = countEpisodesInExpr(item.episodeExpr);
     const endedOrCanceled = isSeriesEndedOrCanceled(item);
     const recentDate = getRecentEpisodeDate(item, todayIso);
+    const effAirDate = getEffectiveAirDate(item);
+    const rawAirDate = item.airDate;
     const dateState = endedOrCanceled
       ? item.showStatus || 'Ended'
-      : !item.airDate
+      : !rawAirDate
       ? recentDate
         ? 'No upcoming'
         : 'No date'
-      : item.airDate === todayIso
+      : rawAirDate === todayIso
       ? 'Today'
-      : item.airDate < todayIso
+      : rawAirDate < todayIso
       ? 'Aired'
       : 'Upcoming';
 
@@ -935,12 +970,13 @@ export function WatchlistWorkspace({
           ) : (
             <>
               <div className="font-mono tabular-nums font-medium text-slate-900">
-                {formatIsoToDayMonth(item.airDate)}
+                {formatIsoToDayMonth(effAirDate)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {dateState}
+                {item.minusOneDay && rawAirDate ? ` · TV ${formatIsoToDayMonth(rawAirDate)}` : ''}
               </div>
-              {!item.airDate && recentDate && (
+              {!rawAirDate && recentDate && (
                 <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
                   Last {formatIsoToDayMonth(recentDate)}
                 </div>
@@ -1253,7 +1289,7 @@ export function WatchlistWorkspace({
                 return (
                   <p
                     className="text-[10px] leading-tight text-slate-500 mt-0.5 truncate"
-                    title={compactNote}
+                    title={formatTooltipCheckNote(item.lastCheckNote)}
                   >
                     {compactNote}
                   </p>
@@ -1640,49 +1676,251 @@ export function WatchlistWorkspace({
                     </span>
                   </div>
                   <ul className="divide-y divide-slate-100">
-                    {missedSeries.map((item) => (
-                      <li
-                        key={item.id}
-                        className="px-5 py-2.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
-                      >
-                        <label className="flex items-center gap-3 min-w-0 cursor-pointer flex-1">
-                          <input
-                            type="checkbox"
-                            checked={false}
-                            onChange={() => void handleDismissMissed(item)}
-                            aria-label={`Mark ${formatDisplayTitle(item.title)} S${String(item.season).padStart(2, '0')}E${item.episodeExpr.replace(/\d+/g, (n) => n.padStart(2, '0'))} watched and advance`}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer shrink-0"
-                          />
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-                            <span className="font-semibold text-slate-900 text-[0.9625rem]">
-                              {formatDisplayTitle(item.title)}
-                            </span>
-                            <span className="font-mono tabular-nums font-semibold text-[0.825rem]">
-                              <span className="text-red-700">
-                                S{String(item.season).padStart(2, '0')}
+                    {missedSeries.map((item) => {
+                      const isChecking = Boolean(checkingIds[item.id]);
+                      const epCount = countEpisodesInExpr(item.episodeExpr);
+                      const epTag = formatSeasonEpisodeSearchTag(
+                        item.season,
+                        item.episodeExpr,
+                        true
+                      );
+                      const live = liveResults[item.id];
+                      return (
+                        <li
+                          key={item.id}
+                          className="px-5 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 hover:bg-slate-50/70 transition-colors"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <label className="flex items-center gap-3 min-w-0 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={false}
+                                  onChange={() => void handleDismissMissed(item)}
+                                  aria-label={`Mark ${formatDisplayTitle(item.title)} S${String(item.season).padStart(2, '0')}E${item.episodeExpr.replace(/\d+/g, (n) => n.padStart(2, '0'))} watched and advance`}
+                                  className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer shrink-0"
+                                />
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+                                  <span className="font-semibold text-slate-900 text-[0.9625rem]">
+                                    {formatDisplayTitle(item.title)}
+                                  </span>
+                                  <span className="font-mono tabular-nums font-semibold text-[0.825rem]">
+                                    <span className="text-red-700">
+                                      S{String(item.season).padStart(2, '0')}
+                                    </span>
+                                    <span className="text-blue-700">
+                                      E{item.episodeExpr.replace(/\d+/g, (n) => n.padStart(2, '0'))}
+                                    </span>
+                                  </span>
+                                  <span className="text-xs text-slate-500">
+                                    {formatAiredRelative(item.airDate, todayIso)}
+                                  </span>
+                                  {item.subStatus !== 'ok' && (
+                                    <span
+                                      className={`text-xs font-mono font-semibold shrink-0 ${
+                                        item.subStatus === 'star'
+                                          ? 'text-red-700'
+                                          : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {item.subStatus === 'star'
+                                        ? '*'
+                                        : '-'.repeat(Math.max(1, item.missingCount))}
+                                    </span>
+                                  )}
+                                </div>
+                              </label>
+                            </div>
+
+                            <div className="pl-7 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] leading-tight">
+                              <a
+                                href={
+                                  item.nextEpisodeUrl ||
+                                  buildNextEpisodeUrl(item.title, preferences.nextEpisodeDomain)
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-700 hover:underline whitespace-nowrap"
+                              >
+                                {displayDomainLabel(preferences.nextEpisodeDomain)}
+                              </a>
+                              <span className="text-slate-300" aria-hidden="true">
+                                ·
                               </span>
-                              <span className="text-blue-700">
-                                E{item.episodeExpr.replace(/\d+/g, (n) => n.padStart(2, '0'))}
+                              <a
+                                href={
+                                  item.subsUrl ||
+                                  buildSubs4SeriesSearchUrl(
+                                    item.title,
+                                    undefined,
+                                    undefined,
+                                    false,
+                                    preferences.subsDomain
+                                  )
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-700 hover:underline whitespace-nowrap"
+                              >
+                                {displayDomainLabel(preferences.subsDomain)}
+                              </a>
+                              {preferences.includeSeasonEpisodeInSubs && epTag && (
+                                <>
+                                  <span className="text-slate-300" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <a
+                                    href={buildSubs4SeriesSearchUrl(
+                                      item.title,
+                                      item.season,
+                                      item.episodeExpr,
+                                      true,
+                                      preferences.subsDomain
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Search ${displayDomainLabel(preferences.subsDomain)} for ${item.title} ${epTag}`}
+                                    className="font-mono text-[11px] text-blue-700 hover:underline whitespace-nowrap"
+                                  >
+                                    {epTag}
+                                  </a>
+                                </>
+                              )}
+                              <span className="text-slate-300" aria-hidden="true">
+                                ·
                               </span>
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              {formatAiredRelative(item.airDate, todayIso)}
-                            </span>
+                              <a
+                                href={
+                                  item.tvmazeUrl ||
+                                  live?.nextEpisode.tvmazeUrl ||
+                                  buildTvmazeSearchUrl(item.title, preferences.tvmazeDomain)
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                              >
+                                {item.tvmazeUrl || live?.nextEpisode.tvmazeUrl
+                                  ? displayDomainLabel(preferences.tvmazeDomain)
+                                  : `${displayDomainLabel(preferences.tvmazeDomain)} (search)`}
+                              </a>
+                              <span className="text-slate-300" aria-hidden="true">
+                                ·
+                              </span>
+                              <a
+                                href={
+                                  item.extUrl ||
+                                  buildExtToSearchUrl(
+                                    item.title,
+                                    preferences.extQuerySuffix,
+                                    preferences.extOrderSort,
+                                    undefined,
+                                    undefined,
+                                    false,
+                                    preferences.extDomain
+                                  )
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                              >
+                                {item.extUrl
+                                  ? displayDomainLabel(preferences.extDomain)
+                                  : `${displayDomainLabel(preferences.extDomain)} (search)`}
+                              </a>
+                              {preferences.includeSeasonEpisodeInExt && epTag && (
+                                <>
+                                  <span className="text-slate-300" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <a
+                                    href={buildExtToSearchUrl(
+                                      item.title,
+                                      preferences.extQuerySuffix,
+                                      preferences.extOrderSort,
+                                      item.season,
+                                      item.episodeExpr,
+                                      true,
+                                      preferences.extDomain
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Search ${displayDomainLabel(preferences.extDomain)} for ${item.title} ${epTag}`}
+                                    className="font-mono text-[11px] text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap"
+                                  >
+                                    {epTag}
+                                  </a>
+                                </>
+                              )}
+                            </div>
                           </div>
-                        </label>
-                        {item.subStatus !== 'ok' && (
-                          <span
-                            className={`text-xs font-mono font-semibold shrink-0 ${
-                              item.subStatus === 'star' ? 'text-red-700' : 'text-amber-700'
-                            }`}
-                          >
-                            {item.subStatus === 'star'
-                              ? '*'
-                              : '-'.repeat(Math.max(1, item.missingCount))}
-                          </span>
-                        )}
-                      </li>
-                    ))}
+
+                          <div className="pl-7 lg:pl-0 inline-flex flex-wrap items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCheckSeries(item)}
+                              disabled={isChecking}
+                              title="Check next-episode.net & subs4series.com"
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {isChecking ? 'Checking...' : 'Check'}
+                            </button>
+
+                            {item.subStatus !== 'star' && (
+                              <button
+                                type="button"
+                                onClick={() => handleMissingSub(item)}
+                                title={`Add ${epCount} missing Greek subtitle dash(es)`}
+                                className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-md transition-colors whitespace-nowrap"
+                              >
+                                {epCount > 1 ? `-${epCount} Subs` : '- Sub'}
+                              </button>
+                            )}
+
+                            {item.subStatus !== 'ok' && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkSubFound(item)}
+                                title="Mark Greek subtitle available"
+                                className="px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md transition-colors whitespace-nowrap"
+                              >
+                                Sub OK
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleAdvanceEpisode(item)}
+                              title="Advance to next episode & check schedule"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-800 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap"
+                            >
+                              <SkipForward className="w-3 h-3" />
+                              <span>Next Ep</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSeries(item);
+                                setModalOpen(true);
+                              }}
+                              aria-label={`Edit ${item.title}`}
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              aria-label={`Delete ${item.title}`}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               )}

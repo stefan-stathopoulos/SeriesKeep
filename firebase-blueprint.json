@@ -106,6 +106,10 @@
           "maxLength": 10,
           "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
         },
+        "minusOneDay": {
+          "type": "boolean",
+          "description": "Subtract 1 day from the schedule air date when displaying, sorting, and exporting."
+        },
         "season": {
           "type": "integer",
           "description": "Current tracked season number (1-99)."

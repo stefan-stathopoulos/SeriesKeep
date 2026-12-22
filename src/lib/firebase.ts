@@ -176,6 +176,7 @@ function sanitizeSeriesPayload(
     ownerId: uid,
     title: cleanTitle,
     airDate: cleanAirDate,
+    minusOneDay: Boolean(input.minusOneDay),
     season: cleanSeason,
     episodeExpr: cleanEp,
     subStatus: cleanStatus,
@@ -344,6 +345,7 @@ export function subscribeToSeries(
           ownerId: String(d.ownerId || uid),
           title: String(d.title || ''),
           airDate: String(d.airDate || ''),
+          minusOneDay: Boolean(d.minusOneDay),
           season: Number(d.season || 1),
           episodeExpr: String(d.episodeExpr || '1'),
           subStatus: (d.subStatus === 'star' || d.subStatus === 'missing' ? d.subStatus : 'ok') as SubStatus,
@@ -402,6 +404,7 @@ export async function updateSeriesEntry(
     await updateDoc(doc(db, 'users', uid, 'series', seriesId), {
       title: merged.title,
       airDate: merged.airDate,
+      minusOneDay: merged.minusOneDay,
       season: merged.season,
       episodeExpr: merged.episodeExpr,
       subStatus: merged.subStatus,

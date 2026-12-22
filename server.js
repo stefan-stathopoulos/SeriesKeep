@@ -380,7 +380,7 @@ async function lookupNextEpisode(title, currentSeason, currentEpisodeExpr, custo
     airDate: "",
     showUrl: directUrl,
     source: "none",
-    note: "TVmaze error"
+    note: geminiFailureNote || "TVmaze lookup returned no match \u2014 open link to verify manually."
   };
 }
 async function lookupSubs4Series(title, season = 1, episodeExpr = "1") {
@@ -397,7 +397,7 @@ async function lookupSubs4Series(title, season = 1, episodeExpr = "1") {
         status: "manual_required",
         matchedReleases: [],
         searchUrl,
-        note: "Subs4series error"
+        note: "subs4series.com requires browser verification \u2014 click link to open search."
       };
     }
     const $ = cheerio.load(html);
@@ -450,7 +450,7 @@ async function lookupSubs4Series(title, season = 1, episodeExpr = "1") {
       status: "manual_required",
       matchedReleases: [],
       searchUrl,
-      note: "Subs4series error"
+      note: "Could not reach subs4series.com automatically \u2014 open link to check manually."
     };
   }
 }

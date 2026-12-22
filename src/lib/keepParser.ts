@@ -5,6 +5,7 @@ export interface SeriesRecord {
   ownerId: string;
   title: string;
   airDate: string; // YYYY-MM-DD or ''
+  minusOneDay?: boolean;
   season: number;
   episodeExpr: string; // e.g., '12', '5_6', '1-8'
   subStatus: SubStatus;
@@ -306,11 +307,29 @@ export function parseKeepNote(text: string, autoPromoteFourDashes = true, refere
     .filter((item): item is ParsedKeepLine => item !== null);
 }
 
+export function shiftIsoDate(isoDate: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getEffectiveAirDate(
+  item: Pick<SeriesRecord, 'airDate' | 'minusOneDay'>
+): string {
+  if (!item.airDate) return '';
+  return item.minusOneDay ? shiftIsoDate(item.airDate, -1) : item.airDate;
+}
+
 export function formatEntryToKeepLine(
-  entry: Pick<SeriesRecord, 'airDate' | 'title' | 'season' | 'episodeExpr' | 'subStatus' | 'missingCount'>,
+  entry: Pick<SeriesRecord, 'airDate' | 'minusOneDay' | 'title' | 'season' | 'episodeExpr' | 'subStatus' | 'missingCount'>,
   trailingStar = true
 ): string {
-  const datePart = entry.airDate ? formatIsoToDayMonth(entry.airDate) : '--/--';
+  const effectiveDate = getEffectiveAirDate(entry);
+  const datePart = effectiveDate ? formatIsoToDayMonth(effectiveDate) : '--/--';
   const epPart = `${entry.season}x${entry.episodeExpr}`;
 
   if (entry.subStatus === 'star') {
@@ -333,20 +352,22 @@ export function isSeriesEndedOrCanceled(item: Pick<SeriesRecord, 'showStatus'>):
 }
 
 export function isSeriesUpcoming(
-  item: Pick<SeriesRecord, 'airDate' | 'showStatus'>,
+  item: Pick<SeriesRecord, 'airDate' | 'minusOneDay' | 'showStatus'>,
   todayIso = new Date().toISOString().slice(0, 10)
 ): boolean {
   if (isSeriesEndedOrCanceled(item)) return false;
-  return Boolean(item.airDate && /^\d{4}-\d{2}-\d{2}$/.test(item.airDate) && item.airDate >= todayIso);
+  const effectiveDate = getEffectiveAirDate(item);
+  return Boolean(effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) && effectiveDate >= todayIso);
 }
 
 export function getRecentEpisodeDate(
-  item: Pick<SeriesRecord, 'airDate' | 'lastAiredDate'>,
+  item: Pick<SeriesRecord, 'airDate' | 'minusOneDay' | 'lastAiredDate'>,
   todayIso = new Date().toISOString().slice(0, 10)
 ): string {
+  const effectiveDate = getEffectiveAirDate(item);
   const pastAirDate =
-    item.airDate && /^\d{4}-\d{2}-\d{2}$/.test(item.airDate) && item.airDate <= todayIso
-      ? item.airDate
+    effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) && effectiveDate <= todayIso
+      ? effectiveDate
       : '';
   const lastAired =
     item.lastAiredDate && /^\d{4}-\d{2}-\d{2}$/.test(item.lastAiredDate)
@@ -359,7 +380,7 @@ export function getRecentEpisodeDate(
 }
 
 export function sortSeriesList<
-  T extends Pick<SeriesRecord, 'airDate' | 'title' | 'showStatus' | 'lastAiredDate'>
+  T extends Pick<SeriesRecord, 'airDate' | 'minusOneDay' | 'title' | 'showStatus' | 'lastAiredDate'>
 >(items: T[], todayIso = new Date().toISOString().slice(0, 10)): T[] {
   const getGroup = (item: T): number => {
     if (isSeriesEndedOrCanceled(item)) return 2;
@@ -374,7 +395,7 @@ export function sortSeriesList<
 
     // Group 0: Upcoming series sorted soonest date first
     if (ga === 0) {
-      const cmp = a.airDate.localeCompare(b.airDate);
+      const cmp = getEffectiveAirDate(a).localeCompare(getEffectiveAirDate(b));
       if (cmp !== 0) return cmp;
       return a.title.localeCompare(b.title);
     }
