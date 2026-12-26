@@ -611,15 +611,33 @@ export function WatchlistWorkspace({
         lastAiredDate: data.nextEpisode.lastAiredDate ?? item.lastAiredDate ?? '',
       };
 
+      const hasUnwatchedPastAirDate =
+        Boolean(item.airDate && /^\d{4}-\d{2}-\d{2}$/.test(item.airDate) && item.airDate < todayIso) &&
+        !isSeriesEndedOrCanceled(item);
+      const returnedSeason = data.nextEpisode.season ?? item.season;
+      const returnedFirstEp = parseInt(
+        (data.nextEpisode.episodeExpr || '').split(/[_\-]/)[0] || '',
+        10
+      );
+      const currentFirstEp = parseInt((item.episodeExpr || '').split(/[_\-]/)[0] || '', 10);
+      const isNewerEpisode =
+        Number.isFinite(returnedFirstEp) &&
+        Number.isFinite(currentFirstEp) &&
+        (returnedSeason > item.season ||
+          (returnedSeason === item.season && returnedFirstEp > currentFirstEp));
+      const preserveMissedEpisode = quiet && hasUnwatchedPastAirDate && isNewerEpisode;
+
       if (data.nextEpisode.status === 'found' && data.nextEpisode.airDate) {
-        patch.airDate = data.nextEpisode.airDate;
-        if (
-          typeof data.nextEpisode.season === 'number' &&
-          data.nextEpisode.season >= 1 &&
-          data.nextEpisode.episodeExpr
-        ) {
-          patch.season = data.nextEpisode.season;
-          patch.episodeExpr = data.nextEpisode.episodeExpr;
+        if (!preserveMissedEpisode) {
+          patch.airDate = data.nextEpisode.airDate;
+          if (
+            typeof data.nextEpisode.season === 'number' &&
+            data.nextEpisode.season >= 1 &&
+            data.nextEpisode.episodeExpr
+          ) {
+            patch.season = data.nextEpisode.season;
+            patch.episodeExpr = data.nextEpisode.episodeExpr;
+          }
         }
       } else if (data.nextEpisode.status === 'tbd') {
         patch.airDate = '';
